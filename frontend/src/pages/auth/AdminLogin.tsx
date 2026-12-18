@@ -12,9 +12,15 @@ import {
    AlertCircle,
    ArrowRight,
    Coffee,
+   Sparkles,
+   Fingerprint,
 } from "lucide-react";
 
 import { useAuth } from "../../context/AuthContext";
+
+const ADMIN_EMAIL = "factorialcube@gmail.com";
+const ADMIN_DASHBOARD_PATH = "/fc-control/dashboard";
+const CLIENT_DASHBOARD_PATH = "/client/dashboard";
 
 export default function AdminLogin() {
    const navigate = useNavigate();
@@ -26,20 +32,24 @@ export default function AdminLogin() {
    const [submitting, setSubmitting] = useState(false);
    const [error, setError] = useState("");
 
+   // Redirect existing authenticated users
    useEffect(() => {
       if (authLoading || !user) return;
 
       if (
          user.role === "admin" &&
-         user.email.toLowerCase() === "factorialcube@gmail.com"
+         user.email.toLowerCase() === ADMIN_EMAIL
       ) {
-         navigate("/admin/dashboard", { replace: true });
+         navigate(ADMIN_DASHBOARD_PATH, { replace: true });
       } else if (user.role === "client") {
-         navigate("/client/dashboard", { replace: true });
+         navigate(CLIENT_DASHBOARD_PATH, { replace: true });
       }
    }, [user, authLoading, navigate]);
 
-   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+   // ADMIN LOGIN
+   const handleSubmit = async (
+      event: FormEvent<HTMLFormElement>
+   ) => {
       event.preventDefault();
       setError("");
 
@@ -47,6 +57,11 @@ export default function AdminLogin() {
 
       if (!normalizedEmail || !password) {
          setError("Please enter your email and password.");
+         return;
+      }
+
+      if (normalizedEmail !== ADMIN_EMAIL) {
+         setError("This email is not authorized for administrator access.");
          return;
       }
 
@@ -61,14 +76,15 @@ export default function AdminLogin() {
 
          if (
             loggedInUser.role !== "admin" ||
-            loggedInUser.email.toLowerCase() !==
-            "factorialcube@gmail.com"
+            loggedInUser.email.toLowerCase() !== ADMIN_EMAIL
          ) {
-            setError("You are not authorized to access the admin panel.");
+            setError(
+               "You are not authorized to access the admin panel."
+            );
             return;
          }
 
-         navigate("/admin/dashboard", { replace: true });
+         navigate(ADMIN_DASHBOARD_PATH, { replace: true });
       } catch (err) {
          setError(
             err instanceof Error
@@ -80,169 +96,303 @@ export default function AdminLogin() {
       }
    };
 
+   // AUTH LOADING
    if (authLoading) {
       return (
-         <div className="min-h-screen flex items-center justify-center bg-[#100d0b] text-amber-100">
-            <Loader2 className="w-8 h-8 animate-spin" />
+         <div className="flex min-h-screen items-center justify-center bg-[#17120f]">
+            <div className="flex flex-col items-center gap-4">
+               <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-[#d5a36c]/30 bg-[#38251b]">
+                  <Loader2 className="h-7 w-7 animate-spin text-[#e5bd88]" />
+               </div>
+
+               <p className="text-xs font-medium tracking-widest text-[#c8b8a8]">
+                  VERIFYING SESSION
+               </p>
+            </div>
          </div>
       );
    }
 
    return (
-      <main className="relative min-h-screen overflow-hidden bg-[#100d0b] text-white flex items-center justify-center px-4 py-12">
-         <div className="absolute inset-0 pointer-events-none">
-            <div className="absolute -top-40 -left-40 w-96 h-96 rounded-full bg-amber-700/10 blur-[110px]" />
-            <div className="absolute -bottom-40 -right-40 w-96 h-96 rounded-full bg-orange-900/20 blur-[110px]" />
-            <div className="absolute inset-0 opacity-[0.04] bg-[radial-gradient(#ffffff_1px,transparent_1px)] [background-size:24px_24px]" />
+      <main className="relative flex min-h-screen items-center justify-center overflow-hidden bg-[#17120f] px-4 py-10 text-[#f5ebdd] sm:px-6">
+
+         {/* =====================================
+          BACKGROUND EFFECTS
+      ===================================== */}
+
+         <div className="pointer-events-none absolute inset-0 overflow-hidden">
+            <motion.div
+               animate={{
+                  x: [0, 25, 0],
+                  y: [0, -20, 0],
+                  scale: [1, 1.12, 1],
+               }}
+               transition={{
+                  duration: 12,
+                  repeat: Infinity,
+                  ease: "easeInOut",
+               }}
+               className="absolute -left-40 -top-40 h-[430px] w-[430px] rounded-full bg-[#a35f32]/15 blur-[120px]"
+            />
+
+            <motion.div
+               animate={{
+                  x: [0, -25, 0],
+                  y: [0, 20, 0],
+               }}
+               transition={{
+                  duration: 14,
+                  repeat: Infinity,
+                  ease: "easeInOut",
+               }}
+               className="absolute -bottom-40 -right-40 h-[430px] w-[430px] rounded-full bg-[#d5a36c]/10 blur-[120px]"
+            />
+
+            <div
+               className="absolute inset-0 opacity-[0.045]"
+               style={{
+                  backgroundImage:
+                     "linear-gradient(#e5bd88 1px, transparent 1px), linear-gradient(90deg, #e5bd88 1px, transparent 1px)",
+                  backgroundSize: "55px 55px",
+                  maskImage: "linear-gradient(to bottom, black, transparent)",
+                  WebkitMaskImage:
+                     "linear-gradient(to bottom, black, transparent)",
+               }}
+            />
+
+            <div className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-[#d5a36c]/50 to-transparent" />
          </div>
 
+         {/* =====================================
+          LOGIN CONTENT
+      ===================================== */}
+
          <motion.section
-            initial={{ opacity: 0, y: 25 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.6 }}
-            className="relative z-10 w-full max-w-md"
+            initial={{ opacity: 0, y: 25, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            transition={{ duration: 0.65, ease: "easeOut" }}
+            className="relative z-10 w-full max-w-[440px]"
          >
-            <div className="text-center mb-8">
-               <div className="mx-auto mb-5 w-16 h-16 rounded-2xl border border-amber-500/30 bg-amber-500/10 flex items-center justify-center shadow-lg shadow-amber-950/30">
-                  <Coffee className="w-8 h-8 text-amber-400" />
+
+            {/* BRAND HEADER */}
+            <div className="mb-7 text-center">
+
+               <motion.div
+                  initial={{ opacity: 0, scale: 0.8 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  transition={{ duration: 0.6, delay: 0.1 }}
+                  className="mx-auto mb-5 flex h-[66px] w-[66px] items-center justify-center rounded-2xl border border-[#d5a36c]/40 bg-gradient-to-br from-[#49352c] to-[#251a13] shadow-xl shadow-black/20"
+               >
+                  <Coffee
+                     size={31}
+                     strokeWidth={1.6}
+                     className="text-[#e5bd88]"
+                  />
+               </motion.div>
+
+               <div className="mb-3 flex items-center justify-center gap-2">
+                  <Sparkles size={13} className="text-[#d5a36c]" />
+
+                  <p className="text-[10px] font-bold uppercase tracking-[0.32em] text-[#e5bd88]">
+                     FACTORIALCUBE
+                  </p>
+
+                  <Sparkles size={13} className="text-[#d5a36c]" />
                </div>
 
-               <p className="text-xs tracking-[0.35em] uppercase text-amber-500 font-semibold mb-3">
-                  FactorialCube
-               </p>
-
-               <h1 className="text-3xl sm:text-4xl font-bold tracking-tight">
-                  Admin Portal
+               <h1 className="text-3xl font-black tracking-tight text-[#fffaf3] sm:text-[2.1rem]">
+                  Welcome Back
                </h1>
 
-               <p className="mt-3 text-sm text-stone-400">
-                  Sign in to manage your workspace securely.
+               <p className="mt-2 text-sm text-[#b9a797]">
+                  Sign in to manage your workspace.
                </p>
             </div>
 
-            <div className="rounded-3xl border border-white/10 bg-[#1b1714]/95 backdrop-blur-xl p-6 sm:p-8 shadow-2xl shadow-black/40">
-               <div className="flex items-center gap-3 mb-7">
-                  <div className="w-10 h-10 rounded-xl bg-amber-500/10 flex items-center justify-center">
-                     <ShieldCheck className="w-5 h-5 text-amber-400" />
+            {/* LOGIN CARD */}
+            <div className="overflow-hidden rounded-3xl border border-[#75563d]/50 bg-gradient-to-b from-[#302219] to-[#211914] shadow-2xl shadow-black/30">
+
+               {/* CARD TOP ACCENT */}
+               <div className="h-1 bg-gradient-to-r from-[#76513a] via-[#e5bd88] to-[#76513a]" />
+
+               <div className="p-6 sm:p-8">
+
+                  {/* CARD TITLE */}
+                  <div className="mb-7 flex items-center gap-3">
+                     <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-[#d5a36c]/20 bg-[#d5a36c]/10 text-[#e5bd88]">
+                        <ShieldCheck size={22} />
+                     </div>
+
+                     <div>
+                        <h2 className="text-lg font-bold text-[#fffaf3]">
+                           Administrator Login
+                        </h2>
+
+                        <p className="mt-0.5 text-xs text-[#a99582]">
+                           Authorized access only
+                        </p>
+                     </div>
+
+                     <div className="ml-auto flex h-8 w-8 items-center justify-center rounded-lg bg-[#d5a36c]/10 text-[#e5bd88]">
+                        <Fingerprint size={18} />
+                     </div>
                   </div>
 
-                  <div>
-                     <h2 className="font-semibold text-lg">Administrator Login</h2>
-                     <p className="text-xs text-stone-500">
-                        Authorized access only
+                  {/* ERROR MESSAGE */}
+                  {error && (
+                     <motion.div
+                        initial={{ opacity: 0, y: -8 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        role="alert"
+                        className="mb-5 flex items-start gap-3 rounded-xl border border-red-400/25 bg-red-500/10 p-3.5 text-sm text-red-200"
+                     >
+                        <AlertCircle
+                           size={19}
+                           className="mt-0.5 shrink-0 text-red-300"
+                        />
+
+                        <span>{error}</span>
+                     </motion.div>
+                  )}
+
+                  {/* LOGIN FORM */}
+                  <form onSubmit={handleSubmit} className="space-y-5">
+
+                     {/* EMAIL */}
+                     <div>
+                        <label
+                           htmlFor="admin-email"
+                           className="mb-2 block text-sm font-semibold text-[#eadbca]"
+                        >
+                           Administrator Email
+                        </label>
+
+                        <div className="group relative">
+                           <Mail
+                              size={19}
+                              className="absolute left-4 top-1/2 -translate-y-1/2 text-[#a99582] transition-colors group-focus-within:text-[#e5bd88]"
+                           />
+
+                           <input
+                              id="admin-email"
+                              type="email"
+                              autoComplete="username"
+                              autoFocus
+                              value={email}
+                              onChange={(event) => {
+                                 setEmail(event.target.value);
+                                 if (error) setError("");
+                              }}
+                              placeholder="Enter admin email"
+                              required
+                              disabled={submitting}
+                              className="w-full rounded-xl border border-[#75563d]/55 bg-[#17120f] py-3.5 pl-12 pr-4 text-sm text-[#fffaf3] outline-none transition placeholder:text-[#79695e] hover:border-[#a87953] focus:border-[#e5bd88] focus:ring-2 focus:ring-[#d5a36c]/10 disabled:cursor-not-allowed disabled:opacity-60"
+                           />
+                        </div>
+                     </div>
+
+                     {/* PASSWORD */}
+                     <div>
+                        <label
+                           htmlFor="admin-password"
+                           className="mb-2 block text-sm font-semibold text-[#eadbca]"
+                        >
+                           Password
+                        </label>
+
+                        <div className="group relative">
+                           <LockKeyhole
+                              size={19}
+                              className="absolute left-4 top-1/2 -translate-y-1/2 text-[#a99582] transition-colors group-focus-within:text-[#e5bd88]"
+                           />
+
+                           <input
+                              id="admin-password"
+                              type={showPassword ? "text" : "password"}
+                              autoComplete="current-password"
+                              value={password}
+                              onChange={(event) => {
+                                 setPassword(event.target.value);
+                                 if (error) setError("");
+                              }}
+                              placeholder="Enter your password"
+                              required
+                              disabled={submitting}
+                              className="w-full rounded-xl border border-[#75563d]/55 bg-[#17120f] py-3.5 pl-12 pr-12 text-sm text-[#fffaf3] outline-none transition placeholder:text-[#79695e] hover:border-[#a87953] focus:border-[#e5bd88] focus:ring-2 focus:ring-[#d5a36c]/10 disabled:cursor-not-allowed disabled:opacity-60"
+                           />
+
+                           <button
+                              type="button"
+                              onClick={() => setShowPassword((value) => !value)}
+                              aria-label={
+                                 showPassword ? "Hide password" : "Show password"
+                              }
+                              className="absolute right-4 top-1/2 -translate-y-1/2 text-[#a99582] transition hover:text-[#e5bd88]"
+                           >
+                              {showPassword ? (
+                                 <EyeOff size={19} />
+                              ) : (
+                                 <Eye size={19} />
+                              )}
+                           </button>
+                        </div>
+                     </div>
+
+                     {/* LOGIN BUTTON */}
+                     <motion.button
+                        type="submit"
+                        disabled={submitting}
+                        whileHover={!submitting ? { y: -2 } : undefined}
+                        whileTap={!submitting ? { scale: 0.98 } : undefined}
+                        className="group flex w-full items-center justify-center gap-2.5 rounded-xl bg-gradient-to-r from-[#d5a36c] to-[#e5bd88] py-3.5 text-sm font-bold text-[#241810] shadow-lg shadow-black/10 transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-60"
+                     >
+                        {submitting ? (
+                           <>
+                              <Loader2 size={19} className="animate-spin" />
+                              Signing in...
+                           </>
+                        ) : (
+                           <>
+                              Secure Login
+
+                              <ArrowRight
+                                 size={18}
+                                 className="transition-transform group-hover:translate-x-1"
+                              />
+                           </>
+                        )}
+                     </motion.button>
+
+                  </form>
+
+                  {/* SECURITY FOOTER */}
+                  <div className="mt-7 flex items-center justify-center gap-2 border-t border-[#75563d]/40 pt-5 text-center">
+                     <ShieldCheck size={15} className="text-[#d5a36c]" />
+
+                     <p className="text-xs text-[#a99582]">
+                        Protected administrator access
                      </p>
                   </div>
-               </div>
 
-               {error && (
-                  <div
-                     role="alert"
-                     className="mb-5 flex items-start gap-3 rounded-xl border border-red-500/20 bg-red-500/10 p-3 text-sm text-red-300"
-                  >
-                     <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
-                     <span>{error}</span>
-                  </div>
-               )}
-
-               <form onSubmit={handleSubmit} className="space-y-5">
-                  <div>
-                     <label
-                        htmlFor="admin-email"
-                        className="block text-sm font-medium text-stone-300 mb-2"
-                     >
-                        Admin Email
-                     </label>
-
-                     <div className="relative">
-                        <Mail className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-stone-500" />
-
-                        <input
-                           id="admin-email"
-                           type="email"
-                           autoComplete="username"
-                           value={email}
-                           onChange={(event) => setEmail(event.target.value)}
-                           placeholder="Enter admin email"
-                           required
-                           className="w-full rounded-xl border border-white/10 bg-[#100d0b] py-3.5 pl-12 pr-4 text-white placeholder:text-stone-600 outline-none transition focus:border-amber-500/60 focus:ring-2 focus:ring-amber-500/10"
-                        />
-                     </div>
-                  </div>
-
-                  <div>
-                     <label
-                        htmlFor="admin-password"
-                        className="block text-sm font-medium text-stone-300 mb-2"
-                     >
-                        Password
-                     </label>
-
-                     <div className="relative">
-                        <LockKeyhole className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-stone-500" />
-
-                        <input
-                           id="admin-password"
-                           type={showPassword ? "text" : "password"}
-                           autoComplete="current-password"
-                           value={password}
-                           onChange={(event) => setPassword(event.target.value)}
-                           placeholder="Enter your password"
-                           required
-                           className="w-full rounded-xl border border-white/10 bg-[#100d0b] py-3.5 pl-12 pr-12 text-white placeholder:text-stone-600 outline-none transition focus:border-amber-500/60 focus:ring-2 focus:ring-amber-500/10"
-                        />
-
-                        <button
-                           type="button"
-                           onClick={() => setShowPassword((value) => !value)}
-                           aria-label={
-                              showPassword ? "Hide password" : "Show password"
-                           }
-                           className="absolute right-4 top-1/2 -translate-y-1/2 text-stone-500 hover:text-amber-400 transition"
-                        >
-                           {showPassword ? (
-                              <EyeOff className="w-5 h-5" />
-                           ) : (
-                              <Eye className="w-5 h-5" />
-                           )}
-                        </button>
-                     </div>
-                  </div>
-
-                  <button
-                     type="submit"
-                     disabled={submitting}
-                     className="w-full flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-amber-600 to-orange-700 py-3.5 font-semibold text-white shadow-lg shadow-orange-950/30 transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-60"
-                  >
-                     {submitting ? (
-                        <>
-                           <Loader2 className="w-5 h-5 animate-spin" />
-                           Signing in...
-                        </>
-                     ) : (
-                        <>
-                           Secure Login
-                           <ArrowRight className="w-5 h-5" />
-                        </>
-                     )}
-                  </button>
-               </form>
-
-               <div className="mt-7 border-t border-white/10 pt-5 text-center">
-                  <p className="text-xs text-stone-500">
-                     <ShieldCheck className="inline w-4 h-4 mr-1 text-amber-500" />
-                     Protected administrator access
-                  </p>
                </div>
             </div>
 
+            {/* BACK TO WEBSITE */}
             <div className="mt-6 text-center">
                <Link
                   to="/"
-                  className="text-sm text-stone-500 hover:text-amber-400 transition"
+                  className="inline-flex items-center gap-2 text-sm font-medium text-[#b9a797] transition hover:text-[#e5bd88]"
                >
+                  <ArrowRight size={15} className="rotate-180" />
                   Back to website
                </Link>
             </div>
+
+            {/* BOTTOM BRAND */}
+            <p className="mt-5 text-center text-[10px] tracking-[0.15em] text-[#79695e]">
+               © {new Date().getFullYear()} FACTORIALCUBE. ALL RIGHTS RESERVED.
+            </p>
+
          </motion.section>
       </main>
    );

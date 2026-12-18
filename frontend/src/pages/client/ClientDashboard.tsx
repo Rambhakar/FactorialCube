@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useNavigate } from "react-router-dom";
+import { createPortal } from "react-dom";
 import {
    FolderKanban,
    FileText,
@@ -23,7 +24,7 @@ import {
    Check,
    X,
    ShieldCheck,
-   Sparkles,
+   Smartphone,
 } from "lucide-react";
 
 import {
@@ -217,6 +218,51 @@ function getSupportMessageKey(message: SupportInboxMessage): string {
 
 function getSupportPayload<T>(response: any): T {
    return (response?.data?.data ?? response?.data ?? response) as T;
+}
+
+/**
+ * Displays a real browser/device notification after the user grants permission.
+ * On Android/PWA browsers, prefer the active service worker when available.
+ * This is foreground-session delivery; background delivery after the site is
+ * closed requires a server push subscription and VAPID configuration.
+ */
+async function showDeviceNotification(
+   title: string,
+   body: string,
+   tag: string
+): Promise<void> {
+   if (
+      typeof window === "undefined" ||
+      !("Notification" in window) ||
+      Notification.permission !== "granted"
+   ) {
+      return;
+   }
+
+   const options: NotificationOptions = {
+      body,
+      icon: "/Factorialcube-logo.png",
+      badge: "/Factorialcube-logo.png",
+      tag,
+   };
+
+   try {
+      if ("serviceWorker" in navigator) {
+         const registration = await navigator.serviceWorker.getRegistration();
+         if (registration?.showNotification) {
+            await registration.showNotification(title, options);
+            return;
+         }
+      }
+
+      const notification = new Notification(title, options);
+      notification.onclick = () => {
+         window.focus();
+         notification.close();
+      };
+   } catch (error) {
+      console.warn("Device notification could not be displayed:", error);
+   }
 }
 
 async function mapSupportDetails<T, R>(items: T[], task: (item: T) => Promise<R>): Promise<Array<R | null>> {
@@ -420,7 +466,7 @@ function BrandOrbit() {
             className="relative flex h-36 w-36 items-center justify-center rounded-[2rem] border border-[#e5bd88]/25 bg-[#17120f]/75 p-5 shadow-[0_0_80px_rgba(197,139,85,0.16)] backdrop-blur-xl sm:h-40 sm:w-40"
          >
             <img
-               src="/fc-logo.png"
+               src="/Factorialcube-logo.png"
                alt="FactorialCube logo"
                className="h-full w-full object-contain drop-shadow-[0_8px_22px_rgba(229,189,136,0.2)]"
             />
@@ -452,6 +498,19 @@ export default function ClientDashboard() {
    const [notifications, setNotifications] = useState<
       ClientNotification[]
    >([]);
+   const [notificationFeedLoaded, setNotificationFeedLoaded] = useState(false);
+   const [notificationFilter, setNotificationFilter] = useState<"all" | "unread">("all");
+   const [deviceAlertsEnabled, setDeviceAlertsEnabled] = useState(() => {
+      try {
+         return localStorage.getItem("fc_client_device_alerts") === "enabled";
+      } catch {
+         return false;
+      }
+   });
+   const [deviceAlertFeedback, setDeviceAlertFeedback] = useState("");
+   const deviceAlertsEnabledRef = useRef(deviceAlertsEnabled);
+   const knownNotificationIdsRef = useRef<Set<string>>(new Set());
+   const notificationSnapshotReadyRef = useRef(false);
    const [invoices, setInvoices] = useState<ClientInvoice[]>([]);
    const [invoiceLoading, setInvoiceLoading] = useState(true);
    const [invoiceError, setInvoiceError] = useState("");
@@ -462,6 +521,7 @@ export default function ClientDashboard() {
    const [busyId, setBusyId] = useState<string | null>(null);
    const [notificationOpen, setNotificationOpen] = useState(false);
    const notificationPanelRef = useRef<HTMLDivElement | null>(null);
+   const notificationDialogRef = useRef<HTMLDivElement | null>(null);
    const [supportUnreadTotal, setSupportUnreadTotal] = useState(0);
    const [supportUnreadTickets, setSupportUnreadTickets] = useState(0);
    const [supportMessageNotice, setSupportMessageNotice] = useState<{
@@ -514,8 +574,10 @@ export default function ClientDashboard() {
 
          if (results[2].status === "fulfilled") {
             setNotifications(results[2].value);
+            setNotificationFeedLoaded(true);
          } else {
             setNotifications([]);
+            setNotificationFeedLoaded(false);
             console.error("Notifications API:", results[2].reason);
          }
 
@@ -550,6 +612,25 @@ export default function ClientDashboard() {
       void loadDashboard();
    }, [loadDashboard]);
 
+   useEffect(() => {
+      deviceAlertsEnabledRef.current = deviceAlertsEnabled;
+   }, [deviceAlertsEnabled]);
+
+   useEffect(() => {
+      if (
+         !("Notification" in window) ||
+         Notification.permission !== "granted"
+      ) {
+         deviceAlertsEnabledRef.current = false;
+         setDeviceAlertsEnabled(false);
+         try {
+            localStorage.removeItem("fc_client_device_alerts");
+         } catch {
+            // Browser storage can be unavailable; device alerts stay off in memory.
+         }
+      }
+   }, []);
+
    /* =========================================
       REFRESH APP NOTIFICATIONS IN THE BACKGROUND
    ========================================= */
@@ -563,6 +644,7 @@ export default function ClientDashboard() {
             const latest = await getMyNotifications();
             if (active && Array.isArray(latest)) {
                setNotifications(latest);
+               setNotificationFeedLoaded(true);
             }
          } catch (notificationError) {
             console.warn("Notification refresh unavailable:", notificationError);
@@ -586,6 +668,48 @@ export default function ClientDashboard() {
    }, []);
 
    /* =========================================
+      REAL DEVICE ALERTS FOR NEW APP NOTIFICATIONS
+   ========================================= */
+
+   useEffect(() => {
+      if (!notificationFeedLoaded) return;
+
+      const currentIds = new Set(
+         notifications.map((item) => String(item._id))
+      );
+
+      // Existing notifications are treated as history, not fresh alerts.
+      if (!notificationSnapshotReadyRef.current) {
+         knownNotificationIdsRef.current = currentIds;
+         notificationSnapshotReadyRef.current = true;
+         return;
+      }
+
+      const freshNotifications = notifications.filter((item) => {
+         const id = String(item._id);
+         const unread = !item.isRead && item.status !== "read";
+         return unread && !knownNotificationIdsRef.current.has(id);
+      });
+
+      currentIds.forEach((id) => knownNotificationIdsRef.current.add(id));
+
+      if (!deviceAlertsEnabledRef.current || freshNotifications.length === 0) {
+         return;
+      }
+
+      const latest = freshNotifications[0];
+      const extraCount = freshNotifications.length - 1;
+
+      void showDeviceNotification(
+         latest.title || "New FactorialCube update",
+         extraCount > 0
+            ? `${latest.message || "You have a new update."} (+${extraCount} more updates)`
+            : latest.message || "You have a new update in your client workspace.",
+         `fc-client-${String(latest._id)}`
+      );
+   }, [notifications, notificationFeedLoaded]);
+
+   /* =========================================
       CLOSE HEADER NOTIFICATIONS ON OUTSIDE CLICK
    ========================================= */
 
@@ -593,10 +717,11 @@ export default function ClientDashboard() {
       if (!notificationOpen) return;
 
       const handlePointerDown = (event: PointerEvent) => {
-         if (
-            notificationPanelRef.current &&
-            !notificationPanelRef.current.contains(event.target as Node)
-         ) {
+         const target = event.target as Node;
+         const clickedTrigger = notificationPanelRef.current?.contains(target);
+         const clickedPanel = notificationDialogRef.current?.contains(target);
+
+         if (!clickedTrigger && !clickedPanel) {
             setNotificationOpen(false);
          }
       };
@@ -610,6 +735,21 @@ export default function ClientDashboard() {
       return () => {
          document.removeEventListener("pointerdown", handlePointerDown);
          document.removeEventListener("keydown", handleKeyDown);
+      };
+   }, [notificationOpen]);
+
+   /* =========================================
+      MOBILE NOTIFICATION SHEET: BODY SCROLL LOCK
+   ========================================= */
+
+   useEffect(() => {
+      if (!notificationOpen) return;
+
+      const previousOverflow = document.body.style.overflow;
+      document.body.style.overflow = "hidden";
+
+      return () => {
+         document.body.style.overflow = previousOverflow;
       };
    }, [notificationOpen]);
 
@@ -676,7 +816,19 @@ export default function ClientDashboard() {
          );
          setSupportUnreadTotal(counts.reduce((total, count) => total + count, 0));
          setSupportUnreadTickets(counts.filter((count) => count > 0).length);
-         if (freshCount > 0) setSupportMessageNotice({ count: freshCount, subject: firstFreshSubject });
+         if (freshCount > 0) {
+            setSupportMessageNotice({ count: freshCount, subject: firstFreshSubject });
+
+            if (!initial && deviceAlertsEnabledRef.current) {
+               void showDeviceNotification(
+                  "New reply from FactorialCube",
+                  firstFreshSubject
+                     ? `${freshCount} new message${freshCount === 1 ? "" : "s"} in “${firstFreshSubject}”.`
+                     : `${freshCount} new support message${freshCount === 1 ? "" : "s"} are waiting for you.`,
+                  "fc-client-support-replies"
+               );
+            }
+         }
       } catch (supportError) {
          console.warn("Support inbox notification check unavailable:", supportError);
       } finally {
@@ -701,6 +853,74 @@ export default function ClientDashboard() {
          !notification.isRead && notification.status !== "read"
    ).length;
    const totalUnreadCount = unreadCount + supportUnreadTotal;
+
+   const filteredNotifications = notificationFilter === "unread"
+      ? notifications.filter(
+         (notification) => !notification.isRead && notification.status !== "read"
+      )
+      : notifications;
+
+   const toggleDeviceAlerts = async () => {
+      if (deviceAlertsEnabled) {
+         setDeviceAlertsEnabled(false);
+         deviceAlertsEnabledRef.current = false;
+         setDeviceAlertFeedback("Device alerts are turned off on this browser.");
+         try {
+            localStorage.removeItem("fc_client_device_alerts");
+         } catch {
+            // The preference still remains disabled for this session.
+         }
+         return;
+      }
+
+      if (!("Notification" in window)) {
+         setDeviceAlertFeedback(
+            "This browser does not support device notifications. Try Chrome or install the website as an app."
+         );
+         return;
+      }
+
+      try {
+         const permission = Notification.permission === "granted"
+            ? "granted"
+            : await Notification.requestPermission();
+
+         if (permission !== "granted") {
+            setDeviceAlertFeedback(
+               permission === "denied"
+                  ? "Notifications are blocked in browser settings. Allow them for this website and try again."
+                  : "Allow notifications to receive device alerts."
+            );
+            return;
+         }
+
+         // Register a same-origin service worker for mobile notifications.
+         // On browsers without service-worker support, desktop Notification API
+         // remains available as a fallback.
+         if ("serviceWorker" in navigator) {
+            await navigator.serviceWorker.register("/sw.js");
+            await navigator.serviceWorker.ready;
+         }
+
+         setDeviceAlertsEnabled(true);
+         deviceAlertsEnabledRef.current = true;
+         setDeviceAlertFeedback("Device alerts are enabled on this browser.");
+         try {
+            localStorage.setItem("fc_client_device_alerts", "enabled");
+         } catch {
+            // Permission remains enabled for the current session.
+         }
+
+         void showDeviceNotification(
+            "FactorialCube alerts enabled",
+            "You will see device alerts for new updates while your workspace is active.",
+            "fc-client-alerts-enabled"
+         );
+      } catch (permissionError) {
+         console.warn("Notification permission request failed:", permissionError);
+         setDeviceAlertFeedback("Could not enable device alerts. Please check your browser settings.");
+      }
+   };
 
    /* =========================================
       DASHBOARD STATISTICS
@@ -856,7 +1076,7 @@ export default function ClientDashboard() {
    ========================================= */
 
    return (
-      <div className="relative min-h-screen overflow-hidden bg-[#17120f] p-4 text-[#f5e9dc] sm:p-7 lg:p-9">
+      <div className="relative min-h-screen overflow-x-clip bg-[#17120f] p-4 text-[#f5e9dc] sm:p-7 lg:p-9">
 
          <DashboardAtmosphere />
 
@@ -867,15 +1087,15 @@ export default function ClientDashboard() {
             ===================================== */}
 
             <motion.header
-               initial={{ opacity: 0, y: -12 }}
-               animate={{ opacity: 1, y: 0 }}
+               initial={{ opacity: 0 }}
+               animate={{ opacity: 1 }}
                transition={{ duration: 0.45 }}
                className="relative z-30 flex flex-col gap-4 rounded-2xl border border-[#60432d]/70 bg-[#211914]/85 p-4 shadow-[0_14px_45px_rgba(0,0,0,0.18)] backdrop-blur-xl sm:flex-row sm:items-center sm:justify-between sm:px-5"
             >
                <div className="flex min-w-0 items-center gap-3">
                   <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-[#e5bd88]/20 bg-[#17120f] p-2 shadow-[0_6px_20px_rgba(0,0,0,0.22)]">
                      <img
-                        src="/fc-logo.png"
+                        src="/Factorialcube-logo.png"
                         alt="FactorialCube"
                         className="h-full w-full object-contain"
                      />
@@ -887,7 +1107,7 @@ export default function ClientDashboard() {
                      <div className="mt-1 flex items-center gap-2">
                         <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shadow-[0_0_9px_rgba(52,211,153,0.75)]" />
                         <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-[#9a8572]">
-                           Client workspace
+                           Your workspace
                         </p>
                      </div>
                   </div>
@@ -906,12 +1126,18 @@ export default function ClientDashboard() {
                         aria-expanded={notificationOpen}
                         aria-haspopup="dialog"
                         onClick={() => setNotificationOpen((open) => !open)}
-                        className={`relative flex h-11 items-center gap-2 rounded-xl border px-3.5 text-sm font-semibold transition-all duration-200 ${notificationOpen
+                        className={`relative flex h-11 items-center gap-2 rounded-xl border px-3.5 text-sm font-semibold transition-all duration-200 active:scale-[0.97] ${notificationOpen
                            ? "border-[#d5a36c]/55 bg-[#49301f] text-[#fff1df]"
                            : "border-[#60432d]/70 bg-[#17120f] text-[#d7c1ac] hover:border-[#bd8958]/60 hover:bg-[#2b1e17]"
                            }`}
                      >
-                        {totalUnreadCount > 0 ? <BellRing size={18} className="text-[#f0c995]" /> : <Bell size={18} />}
+                        <span className="relative flex h-7 w-7 items-center justify-center rounded-lg bg-[#c58b55]/10">
+                           {totalUnreadCount > 0 ? (
+                              <BellRing size={18} className="text-[#f0c995]" />
+                           ) : (
+                              <Bell size={18} />
+                           )}
+                        </span>
                         <span className="hidden sm:inline">Notifications</span>
                         {totalUnreadCount > 0 && (
                            <span className="absolute -right-2 -top-2 flex h-5 min-w-5 items-center justify-center rounded-full border-2 border-[#211914] bg-rose-400 px-1 text-[9px] font-black text-[#2a1411] shadow-lg">
@@ -920,140 +1146,6 @@ export default function ClientDashboard() {
                         )}
                      </button>
 
-                     <AnimatePresence>
-                        {notificationOpen && (
-                           <motion.div
-                              initial={{ opacity: 0, y: 10, scale: 0.98 }}
-                              animate={{ opacity: 1, y: 0, scale: 1 }}
-                              exit={{ opacity: 0, y: 8, scale: 0.98 }}
-                              transition={{ duration: 0.18 }}
-                              role="dialog"
-                              aria-label="Notifications panel"
-                              className="absolute right-0 top-[calc(100%+12px)] z-50 w-[min(390px,calc(100vw-2rem))] overflow-hidden rounded-2xl border border-[#765338]/60 bg-[#1b1511] shadow-[0_24px_80px_rgba(0,0,0,0.55)] sm:w-[390px]"
-                           >
-                              <div className="flex items-start justify-between border-b border-white/[0.07] bg-gradient-to-r from-[#382619] to-[#211711] p-4">
-                                 <div>
-                                    <div className="flex items-center gap-2">
-                                       <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#e5bd88]/10 text-[#e5bd88]">
-                                          <BellRing size={16} />
-                                       </div>
-                                       <h3 className="text-sm font-bold text-[#fff3e5]">Notifications</h3>
-                                       {totalUnreadCount > 0 && (
-                                          <span className="rounded-full bg-rose-400/15 px-2 py-0.5 text-[9px] font-bold text-rose-200">
-                                             {totalUnreadCount} new
-                                          </span>
-                                       )}
-                                    </div>
-                                    <p className="mt-2 text-[10px] text-[#b49a81]">Project updates and support replies</p>
-                                 </div>
-                                 <div className="flex items-center gap-1">
-                                    {unreadCount > 0 && (
-                                       <button
-                                          type="button"
-                                          onClick={() => void markAllRead()}
-                                          disabled={busyId !== null}
-                                          className="rounded-lg px-2 py-1.5 text-[10px] font-bold text-[#e5bd88] transition hover:bg-white/[0.06] disabled:opacity-50"
-                                       >
-                                          Mark all read
-                                       </button>
-                                    )}
-                                    <button
-                                       type="button"
-                                       onClick={() => setNotificationOpen(false)}
-                                       aria-label="Close notifications"
-                                       className="rounded-lg p-1.5 text-[#a99584] transition hover:bg-white/[0.08] hover:text-white"
-                                    >
-                                       <X size={16} />
-                                    </button>
-                                 </div>
-                              </div>
-
-                              <div className="max-h-[min(65vh,430px)] space-y-2 overflow-y-auto p-3">
-                                 {supportUnreadTotal > 0 && (
-                                    <button
-                                       type="button"
-                                       onClick={() => {
-                                          setNotificationOpen(false);
-                                          navigate("/client/support");
-                                       }}
-                                       className="flex w-full items-start gap-3 rounded-xl border border-rose-400/20 bg-rose-400/[0.07] p-3 text-left transition hover:bg-rose-400/[0.12]"
-                                    >
-                                       <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-rose-400/10 text-rose-200">
-                                          <MessageSquareText size={17} />
-                                       </span>
-                                       <span className="min-w-0 flex-1">
-                                          <span className="block text-xs font-bold text-rose-100">
-                                             {supportUnreadTotal === 1 ? "New reply from our team" : `${supportUnreadTotal} new replies from our team`}
-                                          </span>
-                                          <span className="mt-1 block text-[10px] leading-4 text-rose-100/65">
-                                             {supportUnreadTickets} support conversation{supportUnreadTickets === 1 ? "" : "s"} waiting for you. Tap to open your inbox.
-                                          </span>
-                                       </span>
-                                       <ArrowUpRight size={15} className="mt-1 shrink-0 text-rose-200" />
-                                    </button>
-                                 )}
-
-                                 {notifications.slice(0, 7).map((notification) => {
-                                    const read = notification.isRead || notification.status === "read";
-                                    return (
-                                       <div
-                                          key={notification._id}
-                                          className={`flex items-start gap-3 rounded-xl border p-3 ${read ? "border-white/[0.06] bg-[#120e0b]/70" : "border-[#c58b55]/25 bg-[#c58b55]/[0.07]"}`}
-                                       >
-                                          <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${read ? "bg-white/[0.05] text-[#9d8a78]" : "bg-[#c58b55]/15 text-[#e5bd88]"}`}>
-                                             {read ? <Check size={16} /> : <Bell size={16} />}
-                                          </span>
-                                          <div className="min-w-0 flex-1">
-                                             <p className="text-xs font-bold text-[#f5e9dc]">{notification.title}</p>
-                                             <p className="mt-1 line-clamp-2 text-[10px] leading-4 text-[#a99584]">{notification.message}</p>
-                                             <p className="mt-2 flex items-center gap-1 text-[9px] text-[#786554]">
-                                                <Clock3 size={10} />
-                                                {notification.createdAt ? new Date(notification.createdAt).toLocaleString("en-IN") : "Recently"}
-                                             </p>
-                                          </div>
-                                          {!read && (
-                                             <button
-                                                type="button"
-                                                title="Mark as read"
-                                                aria-label={`Mark ${notification.title} as read`}
-                                                onClick={() => void markRead(notification)}
-                                                disabled={busyId !== null}
-                                                className="rounded-lg p-1.5 text-[#e5bd88] transition hover:bg-[#c58b55]/15 disabled:opacity-50"
-                                             >
-                                                <Check size={14} />
-                                             </button>
-                                          )}
-                                       </div>
-                                    );
-                                 })}
-
-                                 {!supportUnreadTotal && notifications.length === 0 && (
-                                    <div className="px-4 py-9 text-center">
-                                       <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-[#60432d]/50 bg-[#c58b55]/[0.07] text-[#c58b55]">
-                                          <Bell size={21} />
-                                       </div>
-                                       <p className="mt-3 text-xs font-bold text-[#eee0d0]">You’re all caught up</p>
-                                       <p className="mt-1 text-[10px] text-[#897665]">New updates will appear here.</p>
-                                    </div>
-                                 )}
-                              </div>
-
-                              <div className="flex items-center justify-between border-t border-white/[0.07] bg-[#120e0b]/70 px-4 py-3">
-                                 <span className="text-[9px] font-medium tracking-wide text-[#806b58]">Updates sync automatically</span>
-                                 <button
-                                    type="button"
-                                    onClick={() => {
-                                       setNotificationOpen(false);
-                                       navigate("/client/support");
-                                    }}
-                                    className="inline-flex items-center gap-1 text-[10px] font-bold text-[#e5bd88] transition hover:text-[#fff0dc]"
-                                 >
-                                    Support inbox <ArrowUpRight size={12} />
-                                 </button>
-                              </div>
-                           </motion.div>
-                        )}
-                     </AnimatePresence>
                   </div>
                </div>
             </motion.header>
@@ -1813,6 +1905,277 @@ export default function ClientDashboard() {
             </footer>
 
          </div>
+
+         {/* =====================================
+             RESPONSIVE NOTIFICATION OVERLAY
+             Portal keeps the mobile sheet above all layouts.
+         ===================================== */}
+         {notificationOpen && typeof document !== "undefined" &&
+            createPortal(
+               <AnimatePresence>
+                  <>
+                     <motion.button
+                        type="button"
+                        aria-label="Close notifications"
+                        initial={{ opacity: 0 }}
+                        animate={{ opacity: 1 }}
+                        exit={{ opacity: 0 }}
+                        onClick={() => setNotificationOpen(false)}
+                        className="fixed inset-0 z-[9998] bg-black/70 backdrop-blur-[3px] sm:bg-black/35"
+                     />
+
+                     <motion.div
+                        ref={notificationDialogRef}
+                        initial={{ opacity: 0, y: 28, scale: 0.985 }}
+                        animate={{ opacity: 1, y: 0, scale: 1 }}
+                        exit={{ opacity: 0, y: 24, scale: 0.985 }}
+                        transition={{ type: "spring", stiffness: 340, damping: 32 }}
+                        role="dialog"
+                        aria-label="Notifications panel"
+                        aria-modal="true"
+                        className="fixed inset-x-0 bottom-0 z-[9999] flex max-h-[88dvh] w-full flex-col overflow-hidden rounded-t-[28px] border border-[#765338]/70 bg-[#1b1511] pb-[env(safe-area-inset-bottom)] shadow-[0_-18px_70px_rgba(0,0,0,0.65)] sm:inset-x-auto sm:bottom-auto sm:right-6 sm:top-24 sm:max-h-[min(75vh,650px)] sm:w-[420px] sm:rounded-2xl sm:shadow-[0_24px_80px_rgba(0,0,0,0.55)]"
+                     >
+                        {/* Mobile sheet handle */}
+                        <div className="flex justify-center pb-2 pt-3 sm:hidden">
+                           <span className="h-1 w-11 rounded-full bg-[#806d5e]/70" />
+                        </div>
+
+                        {/* Header */}
+                        <div className="flex items-start justify-between gap-3 border-b border-white/[0.07] bg-gradient-to-r from-[#382619] to-[#211711] p-4 sm:p-5">
+                           <div className="min-w-0">
+                              <div className="flex items-center gap-2">
+                                 <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#e5bd88]/10 text-[#e5bd88]">
+                                    <BellRing size={19} />
+                                 </div>
+                                 <div className="min-w-0">
+                                    <h3 className="text-base font-bold text-[#fff3e5]">Your notifications</h3>
+                                    <p className="mt-0.5 text-[10px] leading-4 text-[#b49a81]">Project activity, billing and support replies</p>
+                                 </div>
+                              </div>
+                              <div className="mt-3 flex flex-wrap items-center gap-2">
+                                 <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/15 bg-emerald-400/[0.07] px-2.5 py-1 text-[9px] font-semibold text-emerald-200">
+                                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                                    Live sync
+                                 </span>
+                                 {totalUnreadCount > 0 && (
+                                    <span className="rounded-full border border-rose-400/20 bg-rose-400/10 px-2.5 py-1 text-[9px] font-bold text-rose-200">
+                                       {totalUnreadCount} unread
+                                    </span>
+                                 )}
+                              </div>
+                           </div>
+
+                           <div className="flex shrink-0 items-center gap-1">
+                              {unreadCount > 0 && (
+                                 <button
+                                    type="button"
+                                    onClick={() => void markAllRead()}
+                                    disabled={busyId !== null}
+                                    className="rounded-lg px-2 py-2 text-[10px] font-bold text-[#e5bd88] transition hover:bg-white/[0.06] disabled:opacity-50"
+                                 >
+                                    Mark all read
+                                 </button>
+                              )}
+                              <button
+                                 type="button"
+                                 onClick={() => setNotificationOpen(false)}
+                                 aria-label="Close notifications"
+                                 className="rounded-xl border border-white/[0.08] bg-white/[0.04] p-2 text-[#a99584] transition hover:bg-white/[0.09] hover:text-white"
+                              >
+                                 <X size={17} />
+                              </button>
+                           </div>
+                        </div>
+
+                        {/* Device alerts */}
+                        <div className="border-b border-white/[0.06] px-3 py-3 sm:px-4">
+                           <div className="flex items-center gap-3 rounded-xl border border-[#c58b55]/20 bg-[#c58b55]/[0.06] p-3">
+                              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#c58b55]/15 text-[#e5bd88]">
+                                 <Smartphone size={19} />
+                              </span>
+                              <div className="min-w-0 flex-1">
+                                 <p className="text-xs font-bold text-[#f5e9dc]">Device alerts</p>
+                                 <p className="mt-0.5 text-[10px] leading-4 text-[#a99584]">
+                                    {deviceAlertsEnabled
+                                       ? "Enabled on this browser while your workspace is active."
+                                       : "Allow system alerts for new updates on this device."}
+                                 </p>
+                              </div>
+                              <button
+                                 type="button"
+                                 onClick={() => void toggleDeviceAlerts()}
+                                 className={`shrink-0 rounded-lg px-3 py-2 text-[10px] font-bold transition ${deviceAlertsEnabled
+                                    ? "border border-emerald-400/25 bg-emerald-400/10 text-emerald-200"
+                                    : "bg-[#c58b55] text-[#211914] hover:bg-[#e5bd88]"
+                                    }`}
+                              >
+                                 {deviceAlertsEnabled ? "Enabled" : "Enable"}
+                              </button>
+                           </div>
+                           {deviceAlertFeedback && (
+                              <p className="mt-2 px-1 text-[10px] leading-4 text-[#c5a98d]" role="status">
+                                 {deviceAlertFeedback}
+                              </p>
+                           )}
+                        </div>
+
+                        {/* Filter tabs */}
+                        <div className="flex items-center justify-between gap-3 px-4 pb-2 pt-3">
+                           <div className="flex rounded-xl border border-white/[0.07] bg-black/20 p-1">
+                              <button
+                                 type="button"
+                                 onClick={() => setNotificationFilter("all")}
+                                 className={`rounded-lg px-3 py-2 text-[10px] font-bold transition ${notificationFilter === "all"
+                                    ? "bg-[#49301f] text-[#ffe8cd] shadow"
+                                    : "text-[#9d8977] hover:text-white"
+                                    }`}
+                              >
+                                 All updates
+                              </button>
+                              <button
+                                 type="button"
+                                 onClick={() => setNotificationFilter("unread")}
+                                 className={`rounded-lg px-3 py-2 text-[10px] font-bold transition ${notificationFilter === "unread"
+                                    ? "bg-[#49301f] text-[#ffe8cd] shadow"
+                                    : "text-[#9d8977] hover:text-white"
+                                    }`}
+                              >
+                                 Unread {unreadCount > 0 ? `(${unreadCount})` : ""}
+                              </button>
+                           </div>
+                           <span className="text-[9px] text-[#786554]">Newest first</span>
+                        </div>
+
+                        {/* Scrollable notifications */}
+                        <div className="min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain px-3 pb-4 pt-1 [touch-action:pan-y] sm:px-4">
+                           {supportUnreadTotal > 0 && (
+                              <button
+                                 type="button"
+                                 onClick={() => {
+                                    setNotificationOpen(false);
+                                    navigate("/client/support");
+                                 }}
+                                 className="flex w-full items-start gap-3 rounded-2xl border border-rose-400/20 bg-gradient-to-r from-rose-400/[0.10] to-rose-400/[0.035] p-3.5 text-left transition hover:border-rose-300/35 hover:bg-rose-400/[0.13] active:scale-[0.99]"
+                              >
+                                 <span className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-rose-400/10 text-rose-200">
+                                    <MessageSquareText size={18} />
+                                    <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-400 px-1 text-[8px] font-black text-[#241210]">
+                                       {supportUnreadTotal > 9 ? "9+" : supportUnreadTotal}
+                                    </span>
+                                 </span>
+                                 <span className="min-w-0 flex-1">
+                                    <span className="block text-xs font-bold text-rose-100">
+                                       {supportUnreadTotal === 1
+                                          ? "New reply from our team"
+                                          : `${supportUnreadTotal} new replies from our team`}
+                                    </span>
+                                    <span className="mt-1 block text-[10px] leading-4 text-rose-100/65">
+                                       {supportUnreadTickets} support conversation{supportUnreadTickets === 1 ? "" : "s"} waiting for you. Tap to open your inbox.
+                                    </span>
+                                 </span>
+                                 <ArrowUpRight size={16} className="mt-1 shrink-0 text-rose-200" />
+                              </button>
+                           )}
+
+                           {filteredNotifications.slice(0, 20).map((notification) => {
+                              const read = notification.isRead || notification.status === "read";
+
+                              return (
+                                 <div
+                                    key={notification._id}
+                                    className={`flex items-start gap-3 rounded-2xl border p-3.5 transition-colors ${read
+                                       ? "border-white/[0.06] bg-[#120e0b]/70"
+                                       : "border-[#c58b55]/25 bg-[#c58b55]/[0.075]"
+                                       }`}
+                                 >
+                                    <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${read
+                                       ? "bg-white/[0.05] text-[#9d8a78]"
+                                       : "bg-[#c58b55]/15 text-[#e5bd88]"
+                                       }`}>
+                                       {read ? <Check size={17} /> : <Bell size={17} />}
+                                    </span>
+
+                                    <div className="min-w-0 flex-1">
+                                       <p className="break-words text-xs font-bold leading-5 text-[#f5e9dc]">
+                                          {notification.title}
+                                       </p>
+                                       <p className="mt-1 break-words text-[11px] leading-5 text-[#a99584]">
+                                          {notification.message}
+                                       </p>
+                                       <p className="mt-2 flex flex-wrap items-center gap-1 text-[9px] text-[#786554]">
+                                          <Clock3 size={11} />
+                                          {notification.createdAt
+                                             ? new Date(notification.createdAt).toLocaleString("en-IN", {
+                                                dateStyle: "medium",
+                                                timeStyle: "short",
+                                             })
+                                             : "Recently"}
+                                          {read && <span className="ml-1 text-emerald-500/70">· Read</span>}
+                                       </p>
+                                    </div>
+
+                                    {!read && (
+                                       <button
+                                          type="button"
+                                          title="Mark as read"
+                                          aria-label={`Mark ${notification.title} as read`}
+                                          onClick={() => void markRead(notification)}
+                                          disabled={busyId !== null}
+                                          className="shrink-0 rounded-xl border border-[#c58b55]/20 bg-[#c58b55]/10 p-2.5 text-[#e5bd88] transition hover:bg-[#c58b55]/20 disabled:opacity-50"
+                                       >
+                                          {busyId === notification._id ? (
+                                             <RefreshCw size={14} className="animate-spin" />
+                                          ) : (
+                                             <Check size={14} />
+                                          )}
+                                       </button>
+                                    )}
+                                 </div>
+                              );
+                           })}
+
+                           {filteredNotifications.length === 0 && supportUnreadTotal === 0 && (
+                              <div className="px-4 py-10 text-center">
+                                 <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-[#60432d]/50 bg-[#c58b55]/[0.07] text-[#c58b55]">
+                                    <Bell size={23} />
+                                 </div>
+                                 <p className="mt-3 text-sm font-bold text-[#eee0d0]">
+                                    {notificationFilter === "unread"
+                                       ? "You are all caught up"
+                                       : "No updates yet"}
+                                 </p>
+                                 <p className="mx-auto mt-1 max-w-[230px] text-[10px] leading-5 text-[#897665]">
+                                    {notificationFilter === "unread"
+                                       ? "There are no unread notifications right now. New activity will appear here."
+                                       : "Project, billing and account updates will appear here when your team sends them."}
+                                 </p>
+                              </div>
+                           )}
+                        </div>
+
+                        {/* Footer */}
+                        <div className="flex shrink-0 items-center justify-between gap-3 border-t border-white/[0.07] bg-[#120e0b]/90 px-4 py-3">
+                           <span className="text-[9px] leading-4 text-[#806b58]">
+                              Syncs while this workspace is open
+                           </span>
+                           <button
+                              type="button"
+                              onClick={() => {
+                                 setNotificationOpen(false);
+                                 navigate("/client/support");
+                              }}
+                              className="inline-flex shrink-0 items-center gap-1 text-[10px] font-bold text-[#e5bd88] transition hover:text-[#fff0dc]"
+                           >
+                              Support inbox <ArrowUpRight size={12} />
+                           </button>
+                        </div>
+                     </motion.div>
+                  </>
+               </AnimatePresence>,
+               document.body
+            )}
       </div>
    );
 }
+
+

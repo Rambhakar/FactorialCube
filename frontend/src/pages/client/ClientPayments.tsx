@@ -1,4 +1,3 @@
-
 import { useEffect, useMemo, useState } from "react";
 import { motion } from "framer-motion";
 import {
@@ -15,6 +14,8 @@ import {
    Printer,
    ShieldCheck,
    RefreshCw,
+   FileText,
+   CalendarDays,
 } from "lucide-react";
 
 import {
@@ -22,9 +23,178 @@ import {
    getMyPaymentById,
    type ClientPayment,
 } from "../../services/clientBillingService";
+import { api } from "../../services/api";
 
 /* -----------------------------------------
-   HELPERS
+   INVOICE TYPES + HELPERS
+------------------------------------------ */
+
+type ClientInvoice = {
+   _id: string;
+   invoiceNumber?: string;
+   currency?: string;
+   total?: number;
+   amountPaid?: number;
+   balanceDue?: number;
+   status?: string;
+   issueDate?: string | null;
+   dueDate?: string | null;
+   createdAt?: string;
+   project?: { name?: string; status?: string } | string | null;
+};
+
+type AnyRecord = Record<string, unknown>;
+
+function asRecord(value: unknown): AnyRecord | null {
+   return typeof value === "object" && value !== null && !Array.isArray(value)
+      ? (value as AnyRecord)
+      : null;
+}
+
+function readApiData(response: unknown): AnyRecord {
+   const root = asRecord(response) || {};
+   const nested = asRecord(root.data);
+
+   const envelope =
+      nested && ("success" in nested || "data" in nested)
+         ? nested
+         : root;
+
+   if (envelope.success === false) {
+      throw new Error(
+         typeof envelope.message === "string"
+            ? envelope.message
+            : "Unable to load invoices."
+      );
+   }
+
+   return asRecord(envelope.data) || envelope;
+}
+
+/* -----------------------------------------
+   GET ALL CLIENT INVOICES
+------------------------------------------ */
+
+async function getAllClientInvoices(): Promise<ClientInvoice[]> {
+   const fetchPage = async (page: number) => {
+      const response = await api.get(
+         `/client/invoices?page=${page}&limit=100`
+      );
+
+      const data = readApiData(response);
+
+      const invoices = Array.isArray(data.invoices)
+         ? (data.invoices as ClientInvoice[])
+         : [];
+
+      const pagination = asRecord(data.pagination);
+
+      const totalPages = Math.max(
+         1,
+         Number(pagination?.totalPages) || 1
+      );
+
+      return { invoices, totalPages };
+   };
+
+   const firstPage = await fetchPage(1);
+
+   if (firstPage.totalPages <= 1) {
+      return firstPage.invoices;
+   }
+
+   const remainingPages = await Promise.all(
+      Array.from(
+         { length: firstPage.totalPages - 1 },
+         (_, index) => fetchPage(index + 2)
+      )
+   );
+
+   return [
+      ...firstPage.invoices,
+      ...remainingPages.flatMap((page) => page.invoices),
+   ];
+}
+
+/* -----------------------------------------
+   INVOICE BALANCE
+------------------------------------------ */
+
+function getInvoiceBalanceDue(invoice: ClientInvoice): number {
+   const storedBalance = Number(invoice.balanceDue);
+
+   if (
+      invoice.balanceDue !== undefined &&
+      invoice.balanceDue !== null &&
+      Number.isFinite(storedBalance)
+   ) {
+      return Math.max(0, storedBalance);
+   }
+
+   const total = Number(invoice.total || 0);
+   const paid = Number(invoice.amountPaid || 0);
+
+   return Number.isFinite(total) && Number.isFinite(paid)
+      ? Math.max(0, total - paid)
+      : 0;
+}
+
+function getInvoiceCurrency(invoice: ClientInvoice): string {
+   const code = String(invoice.currency || "INR").toUpperCase();
+
+   return /^[A-Z]{3}$/.test(code) ? code : "INR";
+}
+
+function getInvoiceProjectName(invoice: ClientInvoice): string {
+   if (typeof invoice.project === "string") {
+      return "Project";
+   }
+
+   return invoice.project?.name || "General invoice";
+}
+
+function isInvoiceOutstanding(invoice: ClientInvoice): boolean {
+   const status = String(invoice.status || "").toLowerCase();
+
+   if (["draft", "cancelled", "paid"].includes(status)) {
+      return false;
+   }
+
+   return getInvoiceBalanceDue(invoice) > 0;
+}
+
+function isInvoiceOverdue(invoice: ClientInvoice): boolean {
+   if (String(invoice.status || "").toLowerCase() === "overdue") {
+      return true;
+   }
+
+   if (!invoice.dueDate || getInvoiceBalanceDue(invoice) <= 0) {
+      return false;
+   }
+
+   const dueDate = new Date(invoice.dueDate).getTime();
+
+   return (
+      Number.isFinite(dueDate) &&
+      dueDate < Date.now() &&
+      !["draft", "cancelled", "paid"].includes(
+         String(invoice.status || "").toLowerCase()
+      )
+   );
+}
+
+function formatCurrencyTotals(totals: Map<string, number>): string {
+   if (totals.size === 0) {
+      return currency(0, "INR");
+   }
+
+   return Array.from(totals.entries())
+      .map(([code, amount]) => currency(amount, code))
+      .join(" + ");
+}
+
+/* -----------------------------------------
+   GENERAL HELPERS
 ------------------------------------------ */
 
 const currency = (amount: number, code = "INR") => {
@@ -56,6 +226,7 @@ const dateFormat = (value?: string | null) => {
 };
 
 /* Project can be an ID string or populated object */
+
 const getProjectName = (
    project: ClientPayment["project"]
 ): string => {
@@ -67,6 +238,7 @@ const getProjectName = (
 };
 
 /* Invoice can be an ID string or populated object */
+
 const getInvoiceNumber = (
    payment: ClientPayment
 ): string => {
@@ -115,16 +287,19 @@ const statusStyle = (status: string) => {
 
 const methodLabel: Record<string, string> = {
    razorpay: "Razorpay",
+   phonepe: "PhonePe",
    cash: "Cash",
    bank_transfer: "Bank Transfer",
 };
 
 /* -----------------------------------------
-   COMPONENT
+   MAIN COMPONENT
 ------------------------------------------ */
 
 export default function ClientPayments() {
    const [payments, setPayments] = useState<ClientPayment[]>([]);
+   const [invoices, setInvoices] = useState<ClientInvoice[]>([]);
+
    const [search, setSearch] = useState("");
    const [filter, setFilter] = useState("All");
 
@@ -132,30 +307,58 @@ export default function ClientPayments() {
       useState<ClientPayment | null>(null);
 
    const [loading, setLoading] = useState(true);
+   const [invoiceLoading, setInvoiceLoading] = useState(true);
    const [detailLoading, setDetailLoading] = useState(false);
+
    const [error, setError] = useState("");
+   const [invoiceError, setInvoiceError] = useState("");
 
    /* -----------------------------------------
-      FETCH PAYMENTS API
+      FETCH PAYMENTS + INVOICES
    ------------------------------------------ */
 
    const fetchPayments = async () => {
-      try {
-         setLoading(true);
-         setError("");
+      setLoading(true);
+      setInvoiceLoading(true);
 
-         const data = await getMyPayments(1, 100);
+      setError("");
+      setInvoiceError("");
 
-         setPayments(Array.isArray(data) ? data : []);
-      } catch (err) {
+      const [paymentResult, invoiceResult] = await Promise.allSettled([
+         getMyPayments(1, 100),
+         getAllClientInvoices(),
+      ]);
+
+      if (paymentResult.status === "fulfilled") {
+         setPayments(
+            Array.isArray(paymentResult.value)
+               ? paymentResult.value
+               : []
+         );
+      } else {
+         setPayments([]);
+
          setError(
-            err instanceof Error
-               ? err.message
+            paymentResult.reason instanceof Error
+               ? paymentResult.reason.message
                : "Unable to load payments."
          );
-      } finally {
-         setLoading(false);
       }
+
+      if (invoiceResult.status === "fulfilled") {
+         setInvoices(invoiceResult.value);
+      } else {
+         setInvoices([]);
+
+         setInvoiceError(
+            invoiceResult.reason instanceof Error
+               ? invoiceResult.reason.message
+               : "Unable to load outstanding invoice balances."
+         );
+      }
+
+      setLoading(false);
+      setInvoiceLoading(false);
    };
 
    useEffect(() => {
@@ -182,7 +385,38 @@ export default function ClientPayments() {
       0
    );
 
-   const pendingAmount = pendingPayments.reduce(
+   /* -----------------------------------------
+      ACTUAL OUTSTANDING INVOICES
+   ------------------------------------------ */
+
+   const outstandingInvoices = useMemo(
+      () => invoices.filter(isInvoiceOutstanding),
+      [invoices]
+   );
+
+   const outstandingByCurrency = useMemo(() => {
+      const totals = new Map<string, number>();
+
+      outstandingInvoices.forEach((invoice) => {
+         const code = getInvoiceCurrency(invoice);
+
+         totals.set(
+            code,
+            (totals.get(code) || 0) +
+            getInvoiceBalanceDue(invoice)
+         );
+      });
+
+      return totals;
+   }, [outstandingInvoices]);
+
+   const outstandingAmountLabel =
+      formatCurrencyTotals(outstandingByCurrency);
+
+   const overdueInvoices =
+      outstandingInvoices.filter(isInvoiceOverdue);
+
+   const pendingTransactionAmount = pendingPayments.reduce(
       (sum, payment) =>
          sum + Number(payment.amount || 0),
       0
@@ -246,12 +480,28 @@ export default function ClientPayments() {
          bg: "bg-emerald-400/10",
       },
       {
-         label: "Pending Payments",
-         value: currency(pendingAmount),
-         note: "Awaiting confirmation",
-         icon: Clock3,
+         label: "Outstanding Amount",
+         value: invoiceLoading
+            ? "Loading..."
+            : invoiceError
+               ? "Unavailable"
+               : outstandingAmountLabel,
+         note: invoiceLoading
+            ? "Fetching your invoice balances"
+            : invoiceError
+               ? "Invoice balances could not be loaded"
+               : `${outstandingInvoices.length} unpaid invoice${outstandingInvoices.length === 1 ? "" : "s"}`,
+         icon: IndianRupee,
          color: "text-amber-400",
          bg: "bg-amber-400/10",
+      },
+      {
+         label: "Pending Transactions",
+         value: pendingPayments.length,
+         note: `${currency(pendingTransactionAmount)} awaiting confirmation`,
+         icon: Clock3,
+         color: "text-sky-400",
+         bg: "bg-sky-400/10",
       },
       {
          label: "Failed Transactions",
@@ -266,7 +516,7 @@ export default function ClientPayments() {
    ];
 
    /* -----------------------------------------
-      FETCH SINGLE PAYMENT DETAILS API
+      FETCH SINGLE PAYMENT DETAILS
    ------------------------------------------ */
 
    const openPayment = async (payment: ClientPayment) => {
@@ -314,7 +564,7 @@ export default function ClientPayments() {
    return (
       <div className="min-h-screen space-y-7 bg-[#17120f] p-4 text-[#f5e9dc] sm:p-7 lg:p-9">
 
-         {/* Header */}
+         {/* HEADER */}
 
          <motion.div
             initial={{ opacity: 0, y: 15 }}
@@ -325,9 +575,7 @@ export default function ClientPayments() {
                <div className="flex items-center gap-2 text-xs text-[#8e7968]">
                   <span>Client Portal</span>
                   <span>/</span>
-                  <span className="text-[#e5bd88]">
-                     Payments
-                  </span>
+                  <span className="text-[#e5bd88]">Payments</span>
                </div>
 
                <h1 className="mt-2 text-2xl font-black sm:text-3xl">
@@ -336,24 +584,24 @@ export default function ClientPayments() {
                </h1>
 
                <p className="mt-2 text-sm text-[#a99584]">
-                  Track transactions, payment status and receipts.
+                  Track transactions, pending balances and payment receipts.
                </p>
             </div>
 
             <button
                onClick={() => void fetchPayments()}
-               disabled={loading}
+               disabled={loading || invoiceLoading}
                className="flex items-center justify-center gap-2 rounded-xl border border-[#49372b] bg-[#211914] px-4 py-3 text-sm text-[#e5bd88] hover:border-[#c58b55] disabled:opacity-50"
             >
                <RefreshCw
                   size={17}
-                  className={loading ? "animate-spin" : ""}
+                  className={loading || invoiceLoading ? "animate-spin" : ""}
                />
                Refresh Payments
             </button>
          </motion.div>
 
-         {/* Error */}
+         {/* ERROR */}
 
          {error && (
             <div className="flex items-center justify-between gap-3 rounded-xl border border-rose-500/20 bg-rose-500/10 p-4 text-sm text-rose-300">
@@ -365,9 +613,9 @@ export default function ClientPayments() {
             </div>
          )}
 
-         {/* Stats */}
+         {/* STATISTICS */}
 
-         <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 2xl:grid-cols-4">
+         <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 2xl:grid-cols-5">
             {stats.map((stat, index) => (
                <motion.div
                   key={stat.label}
@@ -383,7 +631,9 @@ export default function ClientPayments() {
                         </p>
 
                         <h3 className="mt-3 break-words text-2xl font-black">
-                           {loading ? "..." : stat.value}
+                           {loading && !invoiceLoading
+                              ? "..."
+                              : stat.value}
                         </h3>
 
                         <p className="mt-2 text-xs text-[#806d5e]">
@@ -399,9 +649,11 @@ export default function ClientPayments() {
             ))}
          </section>
 
-         {/* Payment Overview */}
+         {/* PAYMENT OVERVIEW */}
 
          <section className="grid grid-cols-1 gap-5 lg:grid-cols-[1.4fr_1fr]">
+
+            {/* SUCCESSFUL PAYMENTS */}
 
             <div className="relative overflow-hidden rounded-2xl border border-[#60432d] bg-gradient-to-br from-[#49301f] via-[#302116] to-[#211914] p-6">
                <div className="absolute -right-12 -top-16 h-48 w-48 rounded-full border-[28px] border-[#e5bd88]/10" />
@@ -433,9 +685,16 @@ export default function ClientPayments() {
                            color: "text-emerald-400",
                         },
                         {
-                           label: "Pending",
+                           label: "Pending Transactions",
                            value: pendingPayments.length,
                            color: "text-amber-400",
+                        },
+                        {
+                           label: "Open Invoices",
+                           value: invoiceLoading
+                              ? "..."
+                              : outstandingInvoices.length,
+                           color: "text-sky-300",
                         },
                         {
                            label: "Failed",
@@ -462,40 +721,210 @@ export default function ClientPayments() {
                </div>
             </div>
 
-            <div className="rounded-2xl border border-[#38291f] bg-[#211914] p-6">
-               <div className="flex items-center gap-3">
-                  <div className="rounded-xl bg-emerald-400/10 p-3 text-emerald-400">
-                     <ShieldCheck size={23} />
+            {/* ACTUAL OUTSTANDING AMOUNT */}
+
+            <div className="relative overflow-hidden rounded-2xl border border-[#765238]/60 bg-gradient-to-br from-[#2b1d14] via-[#211914] to-[#17120f] p-6">
+               <div className="pointer-events-none absolute -right-10 -top-12 h-40 w-40 rounded-full border-[24px] border-[#e5bd88]/[0.07]" />
+
+               <div className="relative">
+                  <div className="flex items-center gap-3">
+                     <div className="rounded-xl bg-amber-400/10 p-3 text-amber-300">
+                        <IndianRupee size={23} />
+                     </div>
+
+                     <div>
+                        <h3 className="font-bold">Amount Remaining</h3>
+
+                        <p className="mt-1 text-xs text-[#8e7968]">
+                           Outstanding invoice balance
+                        </p>
+                     </div>
                   </div>
 
-                  <div>
-                     <h3 className="font-bold">
-                        Secure Payments
-                     </h3>
+                  <p className="mt-5 break-words text-3xl font-black text-[#f5e9dc]">
+                     {invoiceLoading
+                        ? "Loading..."
+                        : invoiceError
+                           ? "Unavailable"
+                           : outstandingAmountLabel}
+                  </p>
 
-                     <p className="mt-1 text-xs text-[#8e7968]">
-                        Payment information
+                  <div className="mt-5 grid grid-cols-2 gap-3">
+                     <div className="rounded-xl border border-white/[0.07] bg-black/15 p-3">
+                        <p className="text-xs text-[#a99584]">
+                           Unpaid invoices
+                        </p>
+
+                        <p className="mt-1 text-xl font-bold text-[#e5bd88]">
+                           {invoiceLoading
+                              ? "..."
+                              : outstandingInvoices.length}
+                        </p>
+                     </div>
+
+                     <div className="rounded-xl border border-white/[0.07] bg-black/15 p-3">
+                        <p className="text-xs text-[#a99584]">
+                           Overdue invoices
+                        </p>
+
+                        <p className="mt-1 text-xl font-bold text-rose-300">
+                           {invoiceLoading
+                              ? "..."
+                              : overdueInvoices.length}
+                        </p>
+                     </div>
+                  </div>
+
+                  {invoiceError ? (
+                     <p className="mt-4 text-xs leading-5 text-rose-300">
+                        {invoiceError}
                      </p>
-                  </div>
-               </div>
+                  ) : (
+                     <div className="mt-4 flex items-center gap-2 rounded-xl border border-emerald-400/20 bg-emerald-400/5 p-3 text-xs text-emerald-300">
+                        <ShieldCheck size={16} />
 
-               <p className="mt-5 text-sm leading-7 text-[#a99584]">
-                  Your payment records are displayed here for easy tracking.
-                  Always verify your transaction status before making another
-                  payment.
-               </p>
-
-               <div className="mt-5 flex items-center gap-2 rounded-xl border border-emerald-400/20 bg-emerald-400/5 p-3 text-xs text-emerald-400">
-                  <CheckCircle2 size={16} />
-                  Transaction history available
+                        {outstandingInvoices.length > 0
+                           ? "Balance is calculated from your unpaid invoices."
+                           : "No outstanding invoice balance found."}
+                     </div>
+                  )}
                </div>
             </div>
          </section>
 
-         {/* Transaction History */}
+         {/* OUTSTANDING INVOICES */}
+
+         <section className="overflow-hidden rounded-2xl border border-[#60432d]/70 bg-[#211914]">
+            <div className="flex flex-col justify-between gap-3 border-b border-[#38291f] p-5 sm:flex-row sm:items-center sm:p-6">
+               <div>
+                  <div className="flex items-center gap-2">
+                     <FileText size={19} className="text-[#e5bd88]" />
+
+                     <h2 className="font-bold">
+                        Pending Amount by Invoice
+                     </h2>
+                  </div>
+
+                  <p className="mt-1 text-xs text-[#8e7968]">
+                     Remaining balance for invoices issued to your account.
+                  </p>
+               </div>
+
+               <div className="rounded-xl border border-[#c58b55]/20 bg-[#c58b55]/[0.07] px-4 py-3">
+                  <p className="text-[10px] uppercase tracking-wider text-[#a99584]">
+                     Total outstanding
+                  </p>
+
+                  <p className="mt-1 break-words text-lg font-black text-[#e5bd88]">
+                     {invoiceLoading
+                        ? "Loading..."
+                        : invoiceError
+                           ? "Unavailable"
+                           : outstandingAmountLabel}
+                  </p>
+               </div>
+            </div>
+
+            {invoiceError ? (
+               <div className="p-6 text-sm text-rose-300">
+                  <div className="flex items-center gap-2 font-semibold">
+                     <AlertCircle size={17} />
+                     Invoice balances could not be loaded.
+                  </div>
+
+                  <p className="mt-2 text-xs text-rose-200/70">
+                     {invoiceError}
+                  </p>
+               </div>
+            ) : invoiceLoading ? (
+               <div className="p-8 text-center text-sm text-[#a99584]">
+                  <RefreshCw
+                     size={19}
+                     className="mx-auto mb-3 animate-spin text-[#c58b55]"
+                  />
+                  Loading outstanding invoices...
+               </div>
+            ) : outstandingInvoices.length === 0 ? (
+               <div className="p-8 text-center">
+                  <CheckCircle2
+                     size={30}
+                     className="mx-auto text-emerald-400"
+                  />
+
+                  <p className="mt-3 text-sm font-semibold">
+                     You have no pending invoice amount
+                  </p>
+
+                  <p className="mt-1 text-xs text-[#8e7968]">
+                     New unpaid invoice balances will appear here.
+                  </p>
+               </div>
+            ) : (
+               <div className="divide-y divide-[#38291f]">
+                  {outstandingInvoices.map((invoice) => {
+                     const overdue = isInvoiceOverdue(invoice);
+                     const balance = getInvoiceBalanceDue(invoice);
+
+                     return (
+                        <div
+                           key={invoice._id}
+                           className="flex flex-col justify-between gap-4 p-5 transition hover:bg-[#302219]/40 sm:flex-row sm:items-center sm:px-6"
+                        >
+                           <div className="flex min-w-0 items-start gap-3">
+                              <div className="rounded-xl bg-[#c58b55]/10 p-3 text-[#e5bd88]">
+                                 <Receipt size={19} />
+                              </div>
+
+                              <div className="min-w-0">
+                                 <p className="break-all text-sm font-bold text-[#f5e9dc]">
+                                    {invoice.invoiceNumber ||
+                                       `Invoice ${invoice._id.slice(-6)}`}
+                                 </p>
+
+                                 <p className="mt-1 text-xs text-[#a99584]">
+                                    {getInvoiceProjectName(invoice)}
+                                 </p>
+
+                                 <p className="mt-2 flex items-center gap-1 text-[11px] text-[#806d5e]">
+                                    <CalendarDays size={12} />
+                                    Due: {dateFormat(invoice.dueDate)}
+                                 </p>
+                              </div>
+                           </div>
+
+                           <div className="flex items-center justify-between gap-4 sm:justify-end">
+                              <div className="sm:text-right">
+                                 <p className="text-[10px] uppercase tracking-wider text-[#806d5e]">
+                                    Remaining amount
+                                 </p>
+
+                                 <p className="mt-1 text-lg font-black text-[#e5bd88]">
+                                    {currency(
+                                       balance,
+                                       getInvoiceCurrency(invoice)
+                                    )}
+                                 </p>
+                              </div>
+
+                              <span
+                                 className={`rounded-full border px-3 py-1.5 text-[10px] font-bold ${overdue
+                                       ? "border-rose-400/20 bg-rose-400/10 text-rose-300"
+                                       : "border-amber-400/20 bg-amber-400/10 text-amber-300"
+                                    }`}
+                              >
+                                 {overdue ? "Overdue" : "Due"}
+                              </span>
+                           </div>
+                        </div>
+                     );
+                  })}
+               </div>
+            )}
+         </section>
+
+         {/* TRANSACTION HISTORY */}
 
          <section className="overflow-hidden rounded-2xl border border-[#38291f] bg-[#211914]">
-
             <div className="space-y-4 border-b border-[#38291f] p-5 sm:p-6">
                <div>
                   <h2 className="font-bold">
@@ -508,8 +937,7 @@ export default function ClientPayments() {
                </div>
 
                <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-
-                  {/* Search */}
+                  {/* SEARCH */}
 
                   <div className="relative w-full lg:max-w-sm">
                      <Search
@@ -525,7 +953,7 @@ export default function ClientPayments() {
                      />
                   </div>
 
-                  {/* Filters */}
+                  {/* FILTERS */}
 
                   <div className="flex flex-wrap gap-2">
                      {[
@@ -551,7 +979,7 @@ export default function ClientPayments() {
                </div>
             </div>
 
-            {/* Desktop Table */}
+            {/* DESKTOP TABLE */}
 
             <div className="hidden overflow-x-auto md:block">
                <table className="w-full min-w-[900px] text-left">
@@ -597,7 +1025,9 @@ export default function ClientPayments() {
                            </td>
 
                            <td className="px-6 py-5 text-sm text-[#bba997]">
-                              {dateFormat(payment.paidAt || payment.createdAt)}
+                              {dateFormat(
+                                 payment.paidAt || payment.createdAt
+                              )}
                            </td>
 
                            <td className="px-6 py-5 text-sm text-[#bba997]">
@@ -612,7 +1042,8 @@ export default function ClientPayments() {
                               <span
                                  className={`rounded-full px-3 py-1.5 text-xs font-semibold ${statusStyle(payment.status)}`}
                               >
-                                 {paymentStatusLabel[payment.status] || payment.status}
+                                 {paymentStatusLabel[payment.status] ||
+                                    payment.status}
                               </span>
                            </td>
 
@@ -631,7 +1062,7 @@ export default function ClientPayments() {
                </table>
             </div>
 
-            {/* Mobile Cards */}
+            {/* MOBILE CARDS */}
 
             <div className="space-y-3 p-4 md:hidden">
                {filteredPayments.map((payment) => (
@@ -657,7 +1088,8 @@ export default function ClientPayments() {
                         <span
                            className={`shrink-0 rounded-full px-2.5 py-1 text-[10px] font-semibold ${statusStyle(payment.status)}`}
                         >
-                           {paymentStatusLabel[payment.status] || payment.status}
+                           {paymentStatusLabel[payment.status] ||
+                              payment.status}
                         </span>
                      </div>
 
@@ -684,7 +1116,7 @@ export default function ClientPayments() {
                ))}
             </div>
 
-            {/* Empty State */}
+            {/* EMPTY STATE */}
 
             {!loading && filteredPayments.length === 0 && (
                <div className="p-12 text-center">
@@ -716,7 +1148,7 @@ export default function ClientPayments() {
             </div>
          </section>
 
-         {/* Support Banner */}
+         {/* SUPPORT BANNER */}
 
          <section className="flex flex-col justify-between gap-4 rounded-2xl border border-[#38291f] bg-[#211914] p-5 sm:flex-row sm:items-center sm:p-6">
             <div>
@@ -740,7 +1172,7 @@ export default function ClientPayments() {
             </button>
          </section>
 
-         {/* Payment Details Modal */}
+         {/* PAYMENT DETAILS MODAL */}
 
          {selectedPayment && (
             <div
@@ -753,8 +1185,7 @@ export default function ClientPayments() {
                   onClick={(e) => e.stopPropagation()}
                   className="my-6 w-full max-w-lg rounded-2xl border border-[#60432d] bg-[#211914] p-5 sm:p-7"
                >
-
-                  {/* Modal Header */}
+                  {/* MODAL HEADER */}
 
                   <div className="flex items-center justify-between">
                      <div className="flex items-center gap-3">
@@ -782,7 +1213,7 @@ export default function ClientPayments() {
                      </button>
                   </div>
 
-                  {/* Modal Content */}
+                  {/* MODAL CONTENT */}
 
                   {detailLoading ? (
                      <div className="py-12 text-center text-sm text-[#a99584]">
@@ -790,7 +1221,7 @@ export default function ClientPayments() {
                      </div>
                   ) : (
                      <>
-                        {/* Amount and Status */}
+                        {/* AMOUNT AND STATUS */}
 
                         <div className="my-6 rounded-2xl border border-[#49372b] bg-[#17120f] p-5 text-center">
                            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-emerald-400/10 text-emerald-400">
@@ -822,7 +1253,7 @@ export default function ClientPayments() {
                            </span>
                         </div>
 
-                        {/* Payment Information */}
+                        {/* PAYMENT INFORMATION */}
 
                         <div className="space-y-4">
                            {[
@@ -884,7 +1315,7 @@ export default function ClientPayments() {
                            ))}
                         </div>
 
-                        {/* Failure Reason */}
+                        {/* FAILURE REASON */}
 
                         {selectedPayment.failureReason && (
                            <div className="mt-4 rounded-xl border border-red-400/20 bg-red-400/5 p-4">
@@ -898,7 +1329,7 @@ export default function ClientPayments() {
                            </div>
                         )}
 
-                        {/* Refund Information */}
+                        {/* REFUND INFORMATION */}
 
                         {selectedPayment.refundAmount ? (
                            <div className="mt-4 rounded-xl border border-purple-400/20 bg-purple-400/5 p-4">
@@ -920,7 +1351,7 @@ export default function ClientPayments() {
                            </div>
                         ) : null}
 
-                        {/* Notes */}
+                        {/* NOTES */}
 
                         {selectedPayment.notes && (
                            <div className="mt-4 rounded-xl bg-[#17120f] p-4">
@@ -934,7 +1365,7 @@ export default function ClientPayments() {
                            </div>
                         )}
 
-                        {/* Actions */}
+                        {/* ACTIONS */}
 
                         <div className="mt-6 flex gap-3">
                            <button
@@ -959,6 +1390,6 @@ export default function ClientPayments() {
          )}
       </div>
    );
+   
 }
-
 

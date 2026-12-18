@@ -196,13 +196,28 @@ export default function ClientSettings() {
       setError("");
       setMessage("");
 
+      if (!currentPassword.trim()) {
+         setError("Please enter your current password.");
+         return;
+      }
+
       if (newPassword.length < 12) {
          setError("New password must contain at least 12 characters.");
          return;
       }
 
+      if (newPassword.length > 128) {
+         setError("Password cannot exceed 128 characters.");
+         return;
+      }
+
       if (newPassword !== confirmPassword) {
          setError("New password and confirmation do not match.");
+         return;
+      }
+
+      if (currentPassword === newPassword) {
+         setError("New password must be different from current password.");
          return;
       }
 
@@ -224,6 +239,7 @@ export default function ClientSettings() {
          }
 
          setPasswordModal(false);
+
          setCurrentPassword("");
          setNewPassword("");
          setConfirmPassword("");
@@ -232,14 +248,22 @@ export default function ClientSettings() {
             "Password changed successfully. Please sign in again."
          );
 
-         // The backend revokes all refresh sessions after password change.
-         await logout();
-         navigate("/client/login", { replace: true });
+         // Revoke local session and navigate even if logout request fails.
+         try {
+            await logout();
+         } catch (logoutError) {
+            console.warn(
+               "Logout after password change:",
+               logoutError
+            );
+         }
+
+         navigate("/client-login", { replace: true });
       } catch (err) {
          setError(
             err instanceof Error
                ? err.message
-               : "Unable to change your password."
+               : "Unable to change password."
          );
       } finally {
          setPasswordSaving(false);

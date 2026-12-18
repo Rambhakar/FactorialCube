@@ -1,0 +1,10 @@
+
+User-agent: *
+Allow: /
+
+Disallow: /admin/
+Disallow: /client/
+Disallow: /admin-login
+Disallow: /client-login
+
+Sitemap: https://factorialcube.in/sitemap.xml

@@ -32,6 +32,7 @@ import {
 } from "lucide-react";
 
 import adminClientsService from "../../services/adminClientsService";
+import { api } from "../../services/api";
 import type {
    AdminClient,
    ClientStatus,
@@ -154,69 +155,94 @@ function csvCell(value: unknown): string {
 
 // ==========================================
 // DELETE API
-// Reads the actual HTTP status and JSON body so a 409 response
-// can display the linked business-record counts returned by backend.
+// Use the shared API client so its configured base URL, credentials and
+// access-token refresh behavior stay consistent with the rest of the app.
 // ==========================================
 
-function getAdminAccessToken(): string {
-   for (const key of ["fc_access_token", "token"]) {
-      const localToken = localStorage.getItem(key);
-      if (localToken?.trim()) return localToken.trim();
+function readDeleteApiResponse(value: unknown): DeleteApiResponse | undefined {
+   if (!value || typeof value !== "object") return undefined;
 
-      const sessionToken = sessionStorage.getItem(key);
-      if (sessionToken?.trim()) return sessionToken.trim();
+   const candidate = value as Record<string, unknown>;
+
+   // Standard backend response: { success, message, data: { linkedRecords } }
+   if (
+      "success" in candidate ||
+      "message" in candidate ||
+      "linkedRecords" in candidate
+   ) {
+      return candidate as DeleteApiResponse;
    }
 
-   return "";
-}
-
-function getApiBaseUrl(): string {
-   const configuredUrl = (
-      import.meta.env.VITE_API_URL || "http://localhost:5000"
-   ).trim().replace(/\/+$/, "");
-
-   return configuredUrl.endsWith("/api/v1")
-      ? configuredUrl
-      : `${configuredUrl}/api/v1`;
-}
-
-async function deleteClientRequest(clientId: string): Promise<DeleteApiResponse> {
-   const token = getAdminAccessToken();
-
-   if (!token) {
-      throw new Error("Admin login session nahi mili. Please dobara login karein.");
+   // Some HTTP clients wrap the backend payload in `data`.
+   if (candidate.data && typeof candidate.data === "object") {
+      return readDeleteApiResponse(candidate.data);
    }
 
-   const response = await fetch(
-      `${getApiBaseUrl()}/admin/clients/${encodeURIComponent(clientId)}`,
-      {
-         method: "DELETE",
-         headers: {
-            Accept: "application/json",
-            Authorization: `Bearer ${token}`,
-         },
-         credentials: "include",
+   return undefined;
+}
+
+function normalizeDeleteApiError(error: unknown): DeleteApiError {
+   const source =
+      error && typeof error === "object"
+         ? (error as Record<string, unknown>)
+         : {};
+
+   const response =
+      source.response && typeof source.response === "object"
+         ? (source.response as Record<string, unknown>)
+         : {};
+
+   const payload =
+      readDeleteApiResponse(source.payload) ||
+      readDeleteApiResponse(response.data) ||
+      readDeleteApiResponse(source.data) ||
+      readDeleteApiResponse(source.body);
+
+   const status = Number(
+      source.status ?? source.statusCode ?? response.status ?? 0
+   ) || undefined;
+
+   const message =
+      (typeof source.message === "string" && source.message) ||
+      payload?.message ||
+      (status === 401
+         ? "Session expire ho gayi. Please dobara login karein."
+         : status === 403
+            ? "Admin access required."
+            : status === 404
+               ? "Delete API route ya client record nahi mila (404)."
+               : status === 409
+                  ? "Client ke saath linked records hain, isliye permanent delete block hua."
+                  : "Client delete nahi ho paaya. API response check karein.");
+
+   const normalized = new Error(message) as DeleteApiError;
+   normalized.status = status;
+   normalized.payload = payload;
+   return normalized;
+}
+
+async function deleteClientRequest(
+   clientId: string
+): Promise<DeleteApiResponse> {
+   try {
+      const result: unknown = await api.delete(
+         `/admin/clients/${encodeURIComponent(clientId)}`
+      );
+
+      const payload = readDeleteApiResponse(result);
+
+      if (payload?.success === false) {
+         const requestError = new Error(
+            payload.message || "Client delete nahi ho paaya."
+         ) as DeleteApiError;
+         requestError.payload = payload;
+         throw requestError;
       }
-   );
 
-   const payload = (await response.json().catch(() => ({}))) as DeleteApiResponse;
-
-   if (!response.ok || payload.success === false) {
-      const requestError = new Error(
-         payload.message ||
-         (response.status === 401
-            ? "Session expire ho gayi. Please dobara login karein."
-            : response.status === 403
-               ? "Admin access required."
-               : "Client delete nahi ho paaya.")
-      ) as DeleteApiError;
-
-      requestError.status = response.status;
-      requestError.payload = payload;
-      throw requestError;
+      return payload || { success: true };
+   } catch (error) {
+      throw normalizeDeleteApiError(error);
    }
-
-   return payload;
 }
 
 export default function Clients() {
@@ -418,7 +444,7 @@ export default function Clients() {
                const apiError = err as DeleteApiError;
                const linked = apiError.payload?.data?.linkedRecords;
 
-               if (apiError.status === 409 && linked) {
+               if ((apiError.status === 409 || Boolean(linked)) && linked) {
                   const linkedRecords: LinkedRecordCounts = {
                      projects: Number(linked.projects ?? 0),
                      invoices: Number(linked.invoices ?? 0),
@@ -441,7 +467,7 @@ export default function Clients() {
                   });
                } else {
                   failures.push(
-                     `${getClientName(client)}: ${err instanceof Error ? err.message : "Delete request failed."}`
+                     `${getClientName(client)}${apiError.status ? ` (HTTP ${apiError.status})` : ""}: ${err instanceof Error ? err.message : "Delete request failed."}`
                   );
                }
             }

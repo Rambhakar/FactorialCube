@@ -1,6 +1,6 @@
-
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { motion } from "framer-motion";
+import { api } from "../../services/api";
 import {
    Save,
    Globe,
@@ -15,6 +15,8 @@ import {
    CheckCircle2,
    AlertCircle,
    Loader2,
+   Plus,
+   X,
 } from "lucide-react";
 
 type SettingsData = {
@@ -59,22 +61,25 @@ type SettingsData = {
    maintenanceMessage: string;
 };
 
+type AnyRecord = Record<string, unknown>;
+
 const initialSettings: SettingsData = {
    siteName: "FactorialCube",
-   tagline: "",
-   siteDescription: "",
-   logoUrl: "",
-   faviconUrl: "",
+   tagline: "Build. Innovate. Grow.",
+   siteDescription: "Digital solutions that help businesses grow.",
+   logoUrl: "/fc-logo.png",
+   faviconUrl: "/favicon.ico",
    companyName: "FactorialCube",
-   email: "",
-   phone: "",
+   email: "FactorialCube@gmail.com",
+   phone: "+91 89554 19560",
    alternatePhone: "",
    address: "",
-   city: "",
-   state: "",
+   city: "Jodhpur",
+   state: "Rajasthan",
    country: "India",
    postalCode: "",
    gstin: "",
+
    socialLinks: {
       facebook: "",
       instagram: "",
@@ -83,26 +88,27 @@ const initialSettings: SettingsData = {
       twitter: "",
       whatsapp: "",
    },
+
    seo: {
-      metaTitle: "",
-      metaDescription: "",
+      metaTitle: "FactorialCube | Digital Solutions",
+      metaDescription:
+         "Digital solutions, websites and software development by FactorialCube.",
       metaKeywords: [],
       ogImage: "",
    },
+
    businessHours: {
       days: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"],
       openingTime: "09:00",
       closingTime: "18:00",
       isOpen: true,
    },
+
    currency: "INR",
    timezone: "Asia/Kolkata",
    maintenanceMode: false,
    maintenanceMessage: "Website is temporarily under maintenance.",
 };
-
-const API_BASE =
-   import.meta.env.VITE_API_URL || "http://localhost:5000/api/v1";
 
 const DAYS = [
    "Monday",
@@ -121,133 +127,214 @@ const sections = [
    { id: "seo", label: "SEO Settings", icon: Search },
    { id: "hours", label: "Business Hours", icon: Clock },
    { id: "maintenance", label: "Maintenance", icon: ShieldAlert },
-];
+] as const;
+
+function asRecord(value: unknown): AnyRecord | null {
+   return typeof value === "object" && value !== null && !Array.isArray(value)
+      ? (value as AnyRecord)
+      : null;
+}
+
+function unwrapResponse(value: unknown): AnyRecord {
+   let root = asRecord(value) || {};
+   const nested = asRecord(root.data);
+
+   // Handles the API wrapper and Axios-style responses.
+   if (nested && ("success" in nested || "message" in nested)) {
+      root = nested;
+   }
+
+   if (root.success === false) {
+      throw new Error(
+         typeof root.message === "string"
+            ? root.message
+            : "Settings request failed."
+      );
+   }
+
+   return root;
+}
+
+function normalizeSettings(value: unknown): SettingsData {
+   const data = asRecord(value) || {};
+   const social = asRecord(data.socialLinks) || {};
+   const seo = asRecord(data.seo) || {};
+   const hours = asRecord(data.businessHours) || {};
+
+   return {
+      ...initialSettings,
+      ...(data as Partial<SettingsData>),
+
+      siteName:
+         typeof data.siteName === "string"
+            ? data.siteName
+            : initialSettings.siteName,
+
+      companyName:
+         typeof data.companyName === "string"
+            ? data.companyName
+            : initialSettings.companyName,
+
+      email:
+         typeof data.email === "string"
+            ? data.email
+            : initialSettings.email,
+
+      phone:
+         typeof data.phone === "string"
+            ? data.phone
+            : initialSettings.phone,
+
+      socialLinks: {
+         ...initialSettings.socialLinks,
+         ...social,
+      } as SettingsData["socialLinks"],
+
+      seo: {
+         ...initialSettings.seo,
+         ...seo,
+         metaKeywords: Array.isArray(seo.metaKeywords)
+            ? seo.metaKeywords.filter(
+               (item): item is string => typeof item === "string"
+            )
+            : initialSettings.seo.metaKeywords,
+      } as SettingsData["seo"],
+
+      businessHours: {
+         ...initialSettings.businessHours,
+         ...hours,
+         days: Array.isArray(hours.days)
+            ? hours.days.filter(
+               (item): item is string => typeof item === "string"
+            )
+            : initialSettings.businessHours.days,
+      } as SettingsData["businessHours"],
+
+      maintenanceMode:
+         typeof data.maintenanceMode === "boolean"
+            ? data.maintenanceMode
+            : initialSettings.maintenanceMode,
+   };
+}
+
+function getErrorMessage(error: unknown): string {
+   if (error instanceof Error && error.message) {
+      return error.message;
+   }
+
+   const root = asRecord(error);
+   const response = asRecord(root?.response);
+   const responseData = asRecord(response?.data);
+
+   if (typeof responseData?.message === "string") {
+      return responseData.message;
+   }
+
+   if (typeof root?.message === "string") {
+      return root.message;
+   }
+
+   return "Something went wrong. Please try again.";
+}
 
 export default function Settings() {
-   const [settings, setSettings] = useState<SettingsData>(initialSettings);
-   const [activeSection, setActiveSection] = useState("general");
+   const [settings, setSettings] =
+      useState<SettingsData>(initialSettings);
+
+   const [activeSection, setActiveSection] =
+      useState<string>("general");
+
    const [loading, setLoading] = useState(true);
    const [saving, setSaving] = useState(false);
+
    const [error, setError] = useState("");
    const [success, setSuccess] = useState("");
+
    const [keywordInput, setKeywordInput] = useState("");
 
-   const getToken = () => localStorage.getItem("fc_access_token");
+   // ==========================================
+   // LOAD SETTINGS
+   // ==========================================
 
-   const apiRequest = async (endpoint: string, options: RequestInit = {}) => {
-      const token = getToken();
+   const loadSettings = useCallback(async () => {
+      setLoading(true);
+      setError("");
 
-      if (!token) {
-         throw new Error("Authentication token nahi mila. Please login again.");
-      }
-
-      const response = await fetch(`${API_BASE}${endpoint}`, {
-         ...options,
-         headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
-            ...options.headers,
-         },
-      });
-
-      const result = await response.json().catch(() => null);
-
-      if (!response.ok || result?.success === false) {
-         throw new Error(
-            result?.message || `Request failed (${response.status})`
-         );
-      }
-
-      return result;
-   };
-
-   const fetchSettings = async () => {
       try {
-         setLoading(true);
-         setError("");
-
-         const result = await apiRequest("/settings", {
-            method: "GET",
-         });
-
-         if (result.data) {
-            const data = result.data;
-
-            setSettings({
-               ...initialSettings,
-               ...data,
-               socialLinks: {
-                  ...initialSettings.socialLinks,
-                  ...data.socialLinks,
-               },
-               seo: {
-                  ...initialSettings.seo,
-                  ...data.seo,
-                  metaKeywords: data.seo?.metaKeywords || [],
-               },
-               businessHours: {
-                  ...initialSettings.businessHours,
-                  ...data.businessHours,
-               },
-            });
-         }
-      } catch (err) {
-         setError(
-            err instanceof Error ? err.message : "Settings load nahi hui."
+         const response = unwrapResponse(
+            await api.get("/settings")
          );
+
+         const data =
+            asRecord(response.data) ||
+            asRecord(response.settings) ||
+            {};
+
+         setSettings(normalizeSettings(data));
+      } catch (err) {
+         setError(getErrorMessage(err));
       } finally {
          setLoading(false);
       }
-   };
-
-   useEffect(() => {
-      fetchSettings();
    }, []);
 
-   const updateField = (field: keyof SettingsData, value: any) => {
-      setSettings((prev) => ({
-         ...prev,
+   useEffect(() => {
+      void loadSettings();
+   }, [loadSettings]);
+
+   // ==========================================
+   // UPDATE FIELDS
+   // ==========================================
+
+   const updateField = <K extends keyof SettingsData>(
+      field: K,
+      value: SettingsData[K]
+   ) => {
+      setSettings((previous) => ({
+         ...previous,
          [field]: value,
       }));
+
+      setError("");
+      setSuccess("");
    };
 
-   const updateNestedField = (
+   const updateNested = (
       section: "socialLinks" | "seo" | "businessHours",
       field: string,
-      value: any
+      value: string | string[] | boolean
    ) => {
-      setSettings((prev) => ({
-         ...prev,
+      setSettings((previous) => ({
+         ...previous,
          [section]: {
-            ...prev[section],
+            ...previous[section],
             [field]: value,
          },
       }));
+
+      setError("");
+      setSuccess("");
    };
 
-   const toggleDay = (day: string) => {
-      const current = settings.businessHours.days;
-
-      updateNestedField(
-         "businessHours",
-         "days",
-         current.includes(day)
-            ? current.filter((item) => item !== day)
-            : [...current, day]
-      );
-   };
+   // ==========================================
+   // SEO KEYWORDS
+   // ==========================================
 
    const addKeyword = () => {
       const keyword = keywordInput.trim();
 
       if (!keyword) return;
 
-      if (settings.seo.metaKeywords.includes(keyword)) {
+      const alreadyExists = settings.seo.metaKeywords.some(
+         (item) => item.toLowerCase() === keyword.toLowerCase()
+      );
+
+      if (alreadyExists) {
          setKeywordInput("");
          return;
       }
 
-      updateNestedField("seo", "metaKeywords", [
+      updateNested("seo", "metaKeywords", [
          ...settings.seo.metaKeywords,
          keyword,
       ]);
@@ -256,292 +343,539 @@ export default function Settings() {
    };
 
    const removeKeyword = (keyword: string) => {
-      updateNestedField(
+      updateNested(
          "seo",
          "metaKeywords",
-         settings.seo.metaKeywords.filter((item) => item !== keyword)
+         settings.seo.metaKeywords.filter(
+            (item) => item !== keyword
+         )
       );
    };
 
+   // ==========================================
+   // BUSINESS DAYS
+   // ==========================================
+
+   const toggleDay = (day: string) => {
+      const days = settings.businessHours.days.includes(day)
+         ? settings.businessHours.days.filter(
+            (item) => item !== day
+         )
+         : [...settings.businessHours.days, day];
+
+      updateNested("businessHours", "days", days);
+   };
+
+   // ==========================================
+   // SAVE SETTINGS
+   // ==========================================
+
    const saveSettings = async () => {
+      setSaving(true);
+      setError("");
+      setSuccess("");
+
       try {
-         setSaving(true);
-         setError("");
-         setSuccess("");
+         const email = settings.email.trim().toLowerCase();
+         const phone = settings.phone.trim();
 
-         const payload = {
-            ...settings,
-            metaKeywords: undefined,
-            seo: {
-               ...settings.seo,
-               metaKeywords: settings.seo.metaKeywords,
-            },
-         };
-
-         delete (payload as any).createdAt;
-         delete (payload as any).updatedAt;
-         delete (payload as any)._id;
-
-         const result = await apiRequest("/settings", {
-            method: "PATCH",
-            body: JSON.stringify(payload),
-         });
-
-         if (result.data) {
-            setSettings((prev) => ({
-               ...prev,
-               ...result.data,
-               socialLinks: {
-                  ...prev.socialLinks,
-                  ...result.data.socialLinks,
-               },
-               seo: {
-                  ...prev.seo,
-                  ...result.data.seo,
-               },
-               businessHours: {
-                  ...prev.businessHours,
-                  ...result.data.businessHours,
-               },
-            }));
+         if (!settings.siteName.trim()) {
+            throw new Error("Website Name is required.");
          }
 
-         setSuccess(result.message || "Settings successfully save ho gayi!");
-         window.setTimeout(() => setSuccess(""), 4000);
-      } catch (err) {
-         setError(
-            err instanceof Error ? err.message : "Settings save nahi hui."
+         if (!settings.companyName.trim()) {
+            throw new Error(
+               "Company Name is required. Please complete it in the Company section."
+            );
+         }
+
+         if (!email) {
+            throw new Error(
+               "Company Email is required. Please complete it in the Company section."
+            );
+         }
+
+         if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+            throw new Error(
+               "Please enter a valid Company Email address."
+            );
+         }
+
+         if (phone.length < 7 || phone.length > 20) {
+            throw new Error(
+               "Please enter a valid Company Phone Number (7 to 20 characters)."
+            );
+         }
+
+         // Only supported model fields are sent to the backend.
+         const payload: SettingsData = {
+            siteName: settings.siteName.trim(),
+            tagline: settings.tagline.trim(),
+            siteDescription: settings.siteDescription.trim(),
+            logoUrl: settings.logoUrl.trim(),
+            faviconUrl: settings.faviconUrl.trim(),
+
+            companyName: settings.companyName.trim(),
+            email,
+            phone,
+            alternatePhone: settings.alternatePhone.trim(),
+
+            address: settings.address.trim(),
+            city: settings.city.trim(),
+            state: settings.state.trim(),
+            country: settings.country.trim(),
+            postalCode: settings.postalCode.trim(),
+            gstin: settings.gstin.trim().toUpperCase(),
+
+            socialLinks: {
+               facebook: settings.socialLinks.facebook.trim(),
+               instagram: settings.socialLinks.instagram.trim(),
+               linkedin: settings.socialLinks.linkedin.trim(),
+               youtube: settings.socialLinks.youtube.trim(),
+               twitter: settings.socialLinks.twitter.trim(),
+               whatsapp: settings.socialLinks.whatsapp.trim(),
+            },
+
+            seo: {
+               metaTitle: settings.seo.metaTitle.trim(),
+               metaDescription:
+                  settings.seo.metaDescription.trim(),
+
+               metaKeywords: settings.seo.metaKeywords
+                  .map((item) => item.trim())
+                  .filter(Boolean),
+
+               ogImage: settings.seo.ogImage.trim(),
+            },
+
+            businessHours: {
+               days: [...settings.businessHours.days],
+               openingTime:
+                  settings.businessHours.openingTime,
+               closingTime:
+                  settings.businessHours.closingTime,
+               isOpen: settings.businessHours.isOpen,
+            },
+
+            currency: settings.currency.trim().toUpperCase(),
+            timezone: settings.timezone.trim(),
+
+            maintenanceMode: settings.maintenanceMode,
+            maintenanceMessage:
+               settings.maintenanceMessage.trim(),
+         };
+
+         const response = unwrapResponse(
+            await api.patch("/settings", payload)
          );
+
+         const savedData =
+            asRecord(response.data) ||
+            asRecord(response.settings);
+
+         setSettings(
+            normalizeSettings(savedData || payload)
+         );
+
+         setSuccess(
+            typeof response.message === "string"
+               ? response.message
+               : "Website settings saved successfully."
+         );
+      } catch (err) {
+         setError(getErrorMessage(err));
       } finally {
          setSaving(false);
       }
    };
 
+   // ==========================================
+   // STYLES
+   // ==========================================
+
    const inputClass =
-      "w-full rounded-xl border border-white/10 bg-[#111111] px-4 py-3 text-sm text-white outline-none transition placeholder:text-gray-600 focus:border-amber-500/60";
+      "w-full rounded-xl border border-[#49372b] bg-[#17120f] px-4 py-3 text-sm text-[#f4e8dc] outline-none transition placeholder:text-[#806d5e] focus:border-[#c58b55] focus:ring-2 focus:ring-[#c58b55]/10";
 
    const labelClass =
-      "mb-2 block text-sm font-medium text-gray-300";
+      "mb-2 block text-sm font-medium text-[#d8c2ad]";
 
    const cardClass =
-      "rounded-2xl border border-white/[0.08] bg-[#171717] p-5 md:p-6";
+      "rounded-2xl border border-[#3b2c22] bg-[#211914] p-5 md:p-6";
 
-   const renderInput = (
+   // ==========================================
+   // REUSABLE INPUT
+   // ==========================================
+
+   const input = (
       label: string,
       value: string,
       onChange: (value: string) => void,
       placeholder = "",
       type = "text"
    ) => (
-      <div>
-         <label className={labelClass}>{label}</label>
+      <label className="block">
+         <span className={labelClass}>{label}</span>
+
          <input
             type={type}
             value={value || ""}
-            onChange={(e) => onChange(e.target.value)}
+            onChange={(event) =>
+               onChange(event.target.value)
+            }
             placeholder={placeholder}
             className={inputClass}
          />
-      </div>
+      </label>
    );
 
-   const renderTextarea = (
+   const textarea = (
       label: string,
       value: string,
       onChange: (value: string) => void,
       placeholder = "",
       rows = 4
    ) => (
-      <div>
-         <label className={labelClass}>{label}</label>
+      <label className="block">
+         <span className={labelClass}>{label}</span>
+
          <textarea
             value={value || ""}
-            onChange={(e) => onChange(e.target.value)}
+            onChange={(event) =>
+               onChange(event.target.value)
+            }
             placeholder={placeholder}
             rows={rows}
             className={`${inputClass} resize-y`}
          />
-      </div>
+      </label>
    );
+
+   // ==========================================
+   // GENERAL SECTION
+   // ==========================================
 
    const renderGeneral = () => (
       <div className="space-y-6">
-         <div className={cardClass}>
-            <h3 className="mb-5 text-lg font-semibold text-white">
+         <section className={cardClass}>
+            <h3 className="mb-5 text-lg font-semibold">
                Website Information
             </h3>
 
             <div className="grid gap-5 md:grid-cols-2">
-               {renderInput("Website Name", settings.siteName, (v) =>
-                  updateField("siteName", v), "FactorialCube")}
+               {input(
+                  "Website Name",
+                  settings.siteName,
+                  (value) => updateField("siteName", value),
+                  "FactorialCube"
+               )}
 
-               {renderInput("Tagline", settings.tagline, (v) =>
-                  updateField("tagline", v), "Build. Innovate. Grow.")}
+               {input(
+                  "Tagline",
+                  settings.tagline,
+                  (value) => updateField("tagline", value),
+                  "Build. Innovate. Grow."
+               )}
 
                <div className="md:col-span-2">
-                  {renderTextarea(
+                  {textarea(
                      "Website Description",
                      settings.siteDescription,
-                     (v) => updateField("siteDescription", v),
+                     (value) =>
+                        updateField("siteDescription", value),
                      "Enter website description..."
                   )}
                </div>
 
-               {renderInput("Logo URL", settings.logoUrl, (v) =>
-                  updateField("logoUrl", v), "https://example.com/logo.png")}
+               {input(
+                  "Logo URL",
+                  settings.logoUrl,
+                  (value) => updateField("logoUrl", value),
+                  "https://example.com/logo.png"
+               )}
 
-               {renderInput("Favicon URL", settings.faviconUrl, (v) =>
-                  updateField("faviconUrl", v), "https://example.com/favicon.ico")}
+               {input(
+                  "Favicon URL",
+                  settings.faviconUrl,
+                  (value) => updateField("faviconUrl", value),
+                  "https://example.com/favicon.ico"
+               )}
             </div>
 
             {settings.logoUrl && (
-               <div className="mt-5 flex items-center gap-4 rounded-xl border border-white/10 bg-black/20 p-4">
+               <div className="mt-5 flex items-center gap-4 rounded-xl border border-[#49372b] bg-black/20 p-4">
                   <img
                      src={settings.logoUrl}
-                     alt="Website logo"
+                     alt="Website logo preview"
                      className="h-14 w-14 rounded-lg object-contain"
-                     onError={(e) => {
-                        e.currentTarget.style.display = "none";
+                     onError={(event) => {
+                        event.currentTarget.style.display = "none";
                      }}
                   />
+
                   <div>
-                     <p className="text-sm font-medium text-white">Logo Preview</p>
-                     <p className="text-xs text-gray-500">Website logo URL</p>
+                     <p className="text-sm font-medium">
+                        Logo Preview
+                     </p>
+
+                     <p className="text-xs text-[#a99482]">
+                        Website logo URL
+                     </p>
                   </div>
                </div>
             )}
-         </div>
+         </section>
 
-         <div className={cardClass}>
-            <h3 className="mb-5 text-lg font-semibold text-white">
+         <section className={cardClass}>
+            <h3 className="mb-5 text-lg font-semibold">
                Regional Preferences
             </h3>
 
             <div className="grid gap-5 md:grid-cols-2">
-               {renderInput("Currency", settings.currency, (v) =>
-                  updateField("currency", v.toUpperCase()), "INR")}
+               {input(
+                  "Currency",
+                  settings.currency,
+                  (value) =>
+                     updateField("currency", value.toUpperCase()),
+                  "INR"
+               )}
 
-               {renderInput("Timezone", settings.timezone, (v) =>
-                  updateField("timezone", v), "Asia/Kolkata")}
+               {input(
+                  "Timezone",
+                  settings.timezone,
+                  (value) => updateField("timezone", value),
+                  "Asia/Kolkata"
+               )}
             </div>
-         </div>
+         </section>
       </div>
    );
 
+   // ==========================================
+   // COMPANY SECTION
+   // ==========================================
+
    const renderCompany = () => (
-      <div className={cardClass}>
-         <h3 className="mb-5 text-lg font-semibold text-white">
+      <section className={cardClass}>
+         <h3 className="mb-5 text-lg font-semibold">
             Company Details
          </h3>
 
          <div className="grid gap-5 md:grid-cols-2">
-            {renderInput("Company Name", settings.companyName, (v) =>
-               updateField("companyName", v), "FactorialCube")}
+            {input(
+               "Company Name *",
+               settings.companyName,
+               (value) => updateField("companyName", value),
+               "FactorialCube"
+            )}
 
-            {renderInput("Email Address", settings.email, (v) =>
-               updateField("email", v), "hello@example.com", "email")}
+            {input(
+               "Email Address *",
+               settings.email,
+               (value) => updateField("email", value),
+               "hello@example.com",
+               "email"
+            )}
 
-            {renderInput("Phone Number", settings.phone, (v) =>
-               updateField("phone", v), "+91 9876543210")}
+            {input(
+               "Phone Number *",
+               settings.phone,
+               (value) => updateField("phone", value),
+               "+91 9876543210",
+               "tel"
+            )}
 
-            {renderInput("Alternate Phone", settings.alternatePhone, (v) =>
-               updateField("alternatePhone", v), "+91 9876543210")}
+            {input(
+               "Alternate Phone",
+               settings.alternatePhone,
+               (value) =>
+                  updateField("alternatePhone", value),
+               "+91 9876543210",
+               "tel"
+            )}
 
             <div className="md:col-span-2">
-               {renderTextarea("Full Address", settings.address, (v) =>
-                  updateField("address", v), "Enter company address...", 3)}
+               {textarea(
+                  "Full Address",
+                  settings.address,
+                  (value) => updateField("address", value),
+                  "Enter company address...",
+                  3
+               )}
             </div>
 
-            {renderInput("City", settings.city, (v) =>
-               updateField("city", v), "Jodhpur")}
+            {input(
+               "City",
+               settings.city,
+               (value) => updateField("city", value),
+               "Jodhpur"
+            )}
 
-            {renderInput("State", settings.state, (v) =>
-               updateField("state", v), "Rajasthan")}
+            {input(
+               "State",
+               settings.state,
+               (value) => updateField("state", value),
+               "Rajasthan"
+            )}
 
-            {renderInput("Country", settings.country, (v) =>
-               updateField("country", v), "India")}
+            {input(
+               "Country",
+               settings.country,
+               (value) => updateField("country", value),
+               "India"
+            )}
 
-            {renderInput("Postal Code", settings.postalCode, (v) =>
-               updateField("postalCode", v), "342001")}
+            {input(
+               "Postal Code",
+               settings.postalCode,
+               (value) => updateField("postalCode", value),
+               "342001"
+            )}
 
-            {renderInput("GSTIN", settings.gstin, (v) =>
-               updateField("gstin", v.toUpperCase()), "15-character GSTIN")}
+            {input(
+               "GSTIN",
+               settings.gstin,
+               (value) =>
+                  updateField("gstin", value.toUpperCase()),
+               "15-character GSTIN"
+            )}
          </div>
-      </div>
+
+         <p className="mt-4 text-xs text-[#a99482]">
+            * Company name, email and phone are required to save
+            website settings.
+         </p>
+      </section>
    );
 
+   // ==========================================
+   // SOCIAL LINKS
+   // ==========================================
+
    const renderSocial = () => (
-      <div className={cardClass}>
-         <h3 className="mb-5 text-lg font-semibold text-white">
+      <section className={cardClass}>
+         <h3 className="mb-5 text-lg font-semibold">
             Social Media Links
          </h3>
 
          <div className="grid gap-5 md:grid-cols-2">
-            {renderInput("Facebook", settings.socialLinks.facebook, (v) =>
-               updateNestedField("socialLinks", "facebook", v), "https://facebook.com/...")}
+            {input(
+               "Facebook",
+               settings.socialLinks.facebook,
+               (value) =>
+                  updateNested("socialLinks", "facebook", value),
+               "https://facebook.com/..."
+            )}
 
-            {renderInput("Instagram", settings.socialLinks.instagram, (v) =>
-               updateNestedField("socialLinks", "instagram", v), "https://instagram.com/...")}
+            {input(
+               "Instagram",
+               settings.socialLinks.instagram,
+               (value) =>
+                  updateNested("socialLinks", "instagram", value),
+               "https://instagram.com/..."
+            )}
 
-            {renderInput("LinkedIn", settings.socialLinks.linkedin, (v) =>
-               updateNestedField("socialLinks", "linkedin", v), "https://linkedin.com/...")}
+            {input(
+               "LinkedIn",
+               settings.socialLinks.linkedin,
+               (value) =>
+                  updateNested("socialLinks", "linkedin", value),
+               "https://linkedin.com/..."
+            )}
 
-            {renderInput("YouTube", settings.socialLinks.youtube, (v) =>
-               updateNestedField("socialLinks", "youtube", v), "https://youtube.com/...")}
+            {input(
+               "YouTube",
+               settings.socialLinks.youtube,
+               (value) =>
+                  updateNested("socialLinks", "youtube", value),
+               "https://youtube.com/..."
+            )}
 
-            {renderInput("Twitter / X", settings.socialLinks.twitter, (v) =>
-               updateNestedField("socialLinks", "twitter", v), "https://x.com/...")}
+            {input(
+               "Twitter / X",
+               settings.socialLinks.twitter,
+               (value) =>
+                  updateNested("socialLinks", "twitter", value),
+               "https://x.com/..."
+            )}
 
-            {renderInput("WhatsApp Number", settings.socialLinks.whatsapp, (v) =>
-               updateNestedField("socialLinks", "whatsapp", v), "+919876543210")}
+            {input(
+               "WhatsApp Number",
+               settings.socialLinks.whatsapp,
+               (value) =>
+                  updateNested("socialLinks", "whatsapp", value),
+               "+919876543210",
+               "tel"
+            )}
          </div>
-      </div>
+      </section>
    );
+
+   // ==========================================
+   // SEO SECTION
+   // ==========================================
 
    const renderSEO = () => (
       <div className="space-y-6">
-         <div className={cardClass}>
-            <h3 className="mb-5 text-lg font-semibold text-white">
+         <section className={cardClass}>
+            <h3 className="mb-5 text-lg font-semibold">
                Search Engine Optimization
             </h3>
 
             <div className="space-y-5">
-               {renderInput("Meta Title", settings.seo.metaTitle, (v) =>
-                  updateNestedField("seo", "metaTitle", v), "FactorialCube | Digital Solutions")}
+               {input(
+                  "Meta Title",
+                  settings.seo.metaTitle,
+                  (value) =>
+                     updateNested("seo", "metaTitle", value),
+                  "FactorialCube | Digital Solutions"
+               )}
 
                <div>
-                  {renderTextarea(
+                  {textarea(
                      "Meta Description",
                      settings.seo.metaDescription,
-                     (v) => updateNestedField("seo", "metaDescription", v),
+                     (value) =>
+                        updateNested(
+                           "seo",
+                           "metaDescription",
+                           value
+                        ),
                      "Describe your website for search engines...",
                      3
                   )}
-                  <p className="mt-1 text-right text-xs text-gray-500">
+
+                  <p className="mt-1 text-right text-xs text-[#a99482]">
                      {settings.seo.metaDescription.length}/320 characters
                   </p>
                </div>
 
                <div>
-                  <label className={labelClass}>Meta Keywords</label>
+                  <label className={labelClass}>
+                     Meta Keywords
+                  </label>
+
                   <div className="flex gap-2">
                      <input
                         value={keywordInput}
-                        onChange={(e) => setKeywordInput(e.target.value)}
-                        onKeyDown={(e) => {
-                           if (e.key === "Enter") {
-                              e.preventDefault();
+                        onChange={(event) =>
+                           setKeywordInput(event.target.value)
+                        }
+                        onKeyDown={(event) => {
+                           if (event.key === "Enter") {
+                              event.preventDefault();
                               addKeyword();
                            }
                         }}
                         placeholder="Type keyword and press Enter"
                         className={inputClass}
                      />
+
                      <button
                         type="button"
                         onClick={addKeyword}
-                        className="rounded-xl bg-amber-500 px-5 text-sm font-semibold text-black hover:bg-amber-400"
+                        className="flex shrink-0 items-center gap-2 rounded-xl bg-[#c58b55] px-4 text-sm font-semibold text-[#17120f] hover:bg-[#e5bd88]"
                      >
+                        <Plus size={16} />
                         Add
                      </button>
                   </div>
@@ -550,126 +884,157 @@ export default function Settings() {
                      {settings.seo.metaKeywords.map((keyword) => (
                         <span
                            key={keyword}
-                           className="flex items-center gap-2 rounded-lg border border-amber-500/20 bg-amber-500/10 px-3 py-2 text-xs text-amber-300"
+                           className="flex items-center gap-2 rounded-lg border border-[#c58b55]/20 bg-[#c58b55]/10 px-3 py-2 text-xs text-[#e5bd88]"
                         >
                            {keyword}
+
                            <button
                               type="button"
+                              aria-label={`Remove ${keyword}`}
                               onClick={() => removeKeyword(keyword)}
-                              className="text-amber-300 hover:text-white"
                            >
-                              ×
+                              <X size={13} />
                            </button>
                         </span>
                      ))}
                   </div>
                </div>
 
-               {renderInput("Open Graph Image URL", settings.seo.ogImage, (v) =>
-                  updateNestedField("seo", "ogImage", v), "https://example.com/og-image.jpg")}
+               {input(
+                  "Open Graph Image URL",
+                  settings.seo.ogImage,
+                  (value) =>
+                     updateNested("seo", "ogImage", value),
+                  "https://example.com/og-image.jpg"
+               )}
             </div>
-         </div>
+         </section>
       </div>
    );
+
+   // ==========================================
+   // BUSINESS HOURS
+   // ==========================================
 
    const renderHours = () => (
-      <div className="space-y-6">
-         <div className={cardClass}>
-            <div className="mb-5 flex items-center justify-between gap-4">
-               <div>
-                  <h3 className="text-lg font-semibold text-white">
-                     Business Hours
-                  </h3>
-                  <p className="mt-1 text-sm text-gray-500">
-                     Set your company's working days and timings.
-                  </p>
-               </div>
-
-               <button
-                  type="button"
-                  onClick={() =>
-                     updateNestedField(
-                        "businessHours",
-                        "isOpen",
-                        !settings.businessHours.isOpen
-                     )
-                  }
-                  className={`rounded-full px-4 py-2 text-xs font-semibold ${settings.businessHours.isOpen
-                        ? "bg-emerald-500/15 text-emerald-400"
-                        : "bg-red-500/15 text-red-400"
-                     }`}
-               >
-                  {settings.businessHours.isOpen ? "Business Open" : "Business Closed"}
-               </button>
-            </div>
-
-            <div className="mb-6">
-               <label className={labelClass}>Working Days</label>
-               <div className="flex flex-wrap gap-2">
-                  {DAYS.map((day) => {
-                     const selected = settings.businessHours.days.includes(day);
-
-                     return (
-                        <button
-                           key={day}
-                           type="button"
-                           onClick={() => toggleDay(day)}
-                           className={`rounded-xl border px-4 py-2 text-sm transition ${selected
-                                 ? "border-amber-500 bg-amber-500/15 text-amber-300"
-                                 : "border-white/10 bg-black/20 text-gray-400 hover:border-white/30"
-                              }`}
-                        >
-                           {day.slice(0, 3)}
-                        </button>
-                     );
-                  })}
-               </div>
-            </div>
-
-            <div className="grid gap-5 md:grid-cols-2">
-               {renderInput(
-                  "Opening Time",
-                  settings.businessHours.openingTime,
-                  (v) => updateNestedField("businessHours", "openingTime", v),
-                  "09:00",
-                  "time"
-               )}
-
-               {renderInput(
-                  "Closing Time",
-                  settings.businessHours.closingTime,
-                  (v) => updateNestedField("businessHours", "closingTime", v),
-                  "18:00",
-                  "time"
-               )}
-            </div>
-         </div>
-      </div>
-   );
-
-   const renderMaintenance = () => (
-      <div className={cardClass}>
-         <div className="mb-6 flex items-center justify-between gap-4">
+      <section className={cardClass}>
+         <div className="mb-6 flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
             <div>
-               <h3 className="text-lg font-semibold text-white">
-                  Maintenance Mode
+               <h3 className="text-lg font-semibold">
+                  Business Hours
                </h3>
-               <p className="mt-1 text-sm text-gray-500">
-                  Temporarily show a maintenance page on your website.
+
+               <p className="mt-1 text-sm text-[#a99482]">
+                  Set your company's working days and timings.
                </p>
             </div>
 
             <button
                type="button"
                onClick={() =>
-                  updateField("maintenanceMode", !settings.maintenanceMode)
+                  updateNested(
+                     "businessHours",
+                     "isOpen",
+                     !settings.businessHours.isOpen
+                  )
                }
-               className={`relative h-7 w-14 rounded-full transition ${settings.maintenanceMode ? "bg-amber-500" : "bg-gray-700"
+               className={`rounded-full px-4 py-2 text-xs font-semibold ${settings.businessHours.isOpen
+                     ? "bg-emerald-500/15 text-emerald-400"
+                     : "bg-red-500/15 text-red-400"
                   }`}
+            >
+               {settings.businessHours.isOpen
+                  ? "Business Open"
+                  : "Business Closed"}
+            </button>
+         </div>
+
+         <div className="mb-6">
+            <label className={labelClass}>
+               Working Days
+            </label>
+
+            <div className="flex flex-wrap gap-2">
+               {DAYS.map((day) => {
+                  const selected =
+                     settings.businessHours.days.includes(day);
+
+                  return (
+                     <button
+                        key={day}
+                        type="button"
+                        onClick={() => toggleDay(day)}
+                        className={`rounded-xl border px-4 py-2 text-sm transition ${selected
+                              ? "border-[#c58b55] bg-[#c58b55]/15 text-[#e5bd88]"
+                              : "border-[#49372b] bg-[#17120f] text-[#a99482] hover:border-[#c58b55]/50"
+                           }`}
+                     >
+                        {day.slice(0, 3)}
+                     </button>
+                  );
+               })}
+            </div>
+         </div>
+
+         <div className="grid gap-5 md:grid-cols-2">
+            {input(
+               "Opening Time",
+               settings.businessHours.openingTime,
+               (value) =>
+                  updateNested("businessHours", "openingTime", value),
+               "09:00",
+               "time"
+            )}
+
+            {input(
+               "Closing Time",
+               settings.businessHours.closingTime,
+               (value) =>
+                  updateNested("businessHours", "closingTime", value),
+               "18:00",
+               "time"
+            )}
+         </div>
+      </section>
+   );
+
+   // ==========================================
+   // MAINTENANCE
+   // ==========================================
+
+   const renderMaintenance = () => (
+      <section className={cardClass}>
+         <div className="mb-6 flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+            <div>
+               <h3 className="text-lg font-semibold">
+                  Maintenance Mode
+               </h3>
+
+               <p className="mt-1 text-sm text-[#a99482]">
+                  Temporarily show a maintenance page on your website.
+               </p>
+            </div>
+
+            <button
+               type="button"
+               role="switch"
+               aria-checked={settings.maintenanceMode}
                aria-label="Toggle maintenance mode"
+               onClick={() =>
+                  updateField(
+                     "maintenanceMode",
+                     !settings.maintenanceMode
+                  )
+               }
+               className={`relative h-7 w-14 rounded-full transition ${settings.maintenanceMode
+                     ? "bg-[#c58b55]"
+                     : "bg-[#59483c]"
+                  }`}
             >
                <span
-                  className={`absolute top-1 h-5 w-5 rounded-full bg-white transition ${settings.maintenanceMode ? "left-8" : "left-1"
+                  className={`absolute top-1 h-5 w-5 rounded-full bg-white transition ${settings.maintenanceMode
+                        ? "left-8"
+                        : "left-1"
                      }`}
                />
             </button>
@@ -685,94 +1050,124 @@ export default function Settings() {
                <ShieldAlert
                   size={22}
                   className={
-                     settings.maintenanceMode ? "text-amber-400" : "text-emerald-400"
+                     settings.maintenanceMode
+                        ? "text-amber-400"
+                        : "text-emerald-400"
                   }
                />
+
                <div>
-                  <p className="font-semibold text-white">
+                  <p className="font-semibold">
                      {settings.maintenanceMode
                         ? "Maintenance Mode Enabled"
                         : "Website is Live"}
                   </p>
-                  <p className="mt-1 text-xs text-gray-400">
+
+                  <p className="mt-1 text-xs text-[#a99482]">
                      {settings.maintenanceMode
-                        ? "Your website visitors may see the maintenance message."
+                        ? "Visitors may see the maintenance message."
                         : "Your website is operating normally."}
                   </p>
                </div>
             </div>
          </div>
 
-         {renderTextarea(
+         {textarea(
             "Maintenance Message",
             settings.maintenanceMessage,
-            (v) => updateField("maintenanceMessage", v),
+            (value) =>
+               updateField("maintenanceMessage", value),
             "Website is temporarily under maintenance.",
             4
          )}
 
-         <p className="mt-3 text-xs text-gray-500">
-            Note: Backend se setting save hogi. Public website par maintenance page
-            dikhane ke liye frontend mein public settings API ka integration bhi
-            hona chahiye.
+         <p className="mt-3 text-xs text-[#a99482]">
+            Public maintenance page display also requires the public
+            website to read and apply this setting.
          </p>
-      </div>
+      </section>
    );
+
+   // ==========================================
+   // ACTIVE SECTION
+   // ==========================================
 
    const renderActiveSection = () => {
       switch (activeSection) {
          case "company":
             return renderCompany();
+
          case "social":
             return renderSocial();
+
          case "seo":
             return renderSEO();
+
          case "hours":
             return renderHours();
+
          case "maintenance":
             return renderMaintenance();
+
          default:
             return renderGeneral();
       }
    };
 
+   // ==========================================
+   // LOADING
+   // ==========================================
+
    if (loading) {
       return (
-         <div className="flex min-h-[60vh] items-center justify-center bg-[#101010]">
+         <div className="flex min-h-[60vh] items-center justify-center bg-[#17120f] text-[#e5bd88]">
             <div className="text-center">
-               <Loader2 className="mx-auto animate-spin text-amber-500" size={38} />
-               <p className="mt-4 text-sm text-gray-400">Loading settings...</p>
+               <Loader2
+                  className="mx-auto animate-spin"
+                  size={36}
+               />
+
+               <p className="mt-4 text-sm text-[#a99482]">
+                  Loading website settings...
+               </p>
             </div>
          </div>
       );
    }
 
+   // ==========================================
+   // MAIN UI
+   // ==========================================
+
    return (
-      <div className="min-h-screen bg-[#101010] px-4 py-6 text-white md:px-7 md:py-8">
+      <div className="min-h-screen bg-[#17120f] px-4 py-6 text-[#f4e8dc] md:px-7 md:py-8">
          <div className="mx-auto max-w-[1500px]">
+
+            {/* HEADER */}
+
             <div className="mb-7 flex flex-col justify-between gap-4 md:flex-row md:items-center">
-               <div>
-                  <div className="flex items-center gap-3">
-                     <div className="rounded-xl bg-amber-500/10 p-3 text-amber-400">
-                        <SettingsIcon size={25} />
-                     </div>
-                     <div>
-                        <h1 className="text-2xl font-bold md:text-3xl">
-                           Website Settings
-                        </h1>
-                        <p className="mt-1 text-sm text-gray-500">
-                           Manage your FactorialCube website configuration.
-                        </p>
-                     </div>
+               <div className="flex items-center gap-3">
+                  <div className="rounded-xl bg-[#c58b55]/10 p-3 text-[#e5bd88]">
+                     <SettingsIcon size={25} />
+                  </div>
+
+                  <div>
+                     <h1 className="text-2xl font-bold md:text-3xl">
+                        Website Settings
+                     </h1>
+
+                     <p className="mt-1 text-sm text-[#a99482]">
+                        Manage your FactorialCube website configuration.
+                     </p>
                   </div>
                </div>
 
-               <div className="flex gap-3">
+               <div className="flex flex-col gap-3 sm:flex-row">
                   <button
                      type="button"
-                     onClick={fetchSettings}
-                     disabled={saving}
-                     className="flex items-center gap-2 rounded-xl border border-white/10 bg-[#1a1a1a] px-4 py-3 text-sm text-gray-300 transition hover:border-amber-500/40"
+                     onClick={() => void loadSettings()}
+                     disabled={saving || loading}
+                     className="flex items-center justify-center gap-2 rounded-xl border border-[#49372b] bg-[#211914] px-4 py-3 text-sm text-[#d8c2ad] transition hover:border-[#c58b55]/50 disabled:opacity-50"
                   >
                      <RefreshCw size={16} />
                      Refresh
@@ -780,53 +1175,79 @@ export default function Settings() {
 
                   <button
                      type="button"
-                     onClick={saveSettings}
+                     onClick={() => void saveSettings()}
                      disabled={saving}
-                     className="flex items-center gap-2 rounded-xl bg-amber-500 px-5 py-3 text-sm font-bold text-black transition hover:bg-amber-400 disabled:cursor-not-allowed disabled:opacity-60"
+                     className="flex items-center justify-center gap-2 rounded-xl bg-[#c58b55] px-5 py-3 text-sm font-bold text-[#17120f] transition hover:bg-[#e5bd88] disabled:cursor-not-allowed disabled:opacity-60"
                   >
                      {saving ? (
-                        <Loader2 size={17} className="animate-spin" />
+                        <Loader2
+                           size={17}
+                           className="animate-spin"
+                        />
                      ) : (
                         <Save size={17} />
                      )}
+
                      {saving ? "Saving..." : "Save Changes"}
                   </button>
                </div>
             </div>
 
+            {/* ERROR */}
+
             {error && (
-               <div className="mb-5 flex items-start gap-3 rounded-xl border border-red-500/20 bg-red-500/10 p-4 text-sm text-red-300">
-                  <AlertCircle size={19} className="mt-0.5 shrink-0" />
+               <div
+                  role="alert"
+                  className="mb-5 flex items-start gap-3 rounded-xl border border-red-500/25 bg-red-500/10 p-4 text-sm text-red-300"
+               >
+                  <AlertCircle
+                     size={19}
+                     className="mt-0.5 shrink-0"
+                  />
+
                   <span>{error}</span>
                </div>
             )}
 
+            {/* SUCCESS */}
+
             {success && (
-               <div className="mb-5 flex items-center gap-3 rounded-xl border border-emerald-500/20 bg-emerald-500/10 p-4 text-sm text-emerald-300">
+               <div
+                  role="status"
+                  className="mb-5 flex items-center gap-3 rounded-xl border border-emerald-500/20 bg-emerald-500/10 p-4 text-sm text-emerald-300"
+               >
                   <CheckCircle2 size={19} />
                   {success}
                </div>
             )}
 
+            {/* CONTENT */}
+
             <div className="grid items-start gap-6 lg:grid-cols-[250px_minmax(0,1fr)]">
-               <aside className="rounded-2xl border border-white/[0.08] bg-[#171717] p-3">
-                  <p className="px-3 pb-3 pt-2 text-[11px] font-bold uppercase tracking-[0.2em] text-gray-600">
+
+               {/* SIDEBAR */}
+
+               <aside className="rounded-2xl border border-[#3b2c22] bg-[#211914] p-3">
+                  <p className="px-3 pb-3 pt-2 text-[11px] font-bold uppercase tracking-[0.2em] text-[#806d5e]">
                      Settings Menu
                   </p>
 
                   <div className="flex gap-2 overflow-x-auto lg:flex-col lg:overflow-visible">
                      {sections.map((section) => {
                         const Icon = section.icon;
-                        const active = activeSection === section.id;
+                        const active =
+                           activeSection === section.id;
 
                         return (
                            <button
                               key={section.id}
                               type="button"
-                              onClick={() => setActiveSection(section.id)}
+                              onClick={() =>
+                                 setActiveSection(section.id)
+                              }
                               className={`flex shrink-0 items-center gap-3 rounded-xl px-4 py-3 text-left text-sm transition ${active
-                                    ? "bg-amber-500/15 font-semibold text-amber-300"
-                                    : "text-gray-400 hover:bg-white/5 hover:text-white"
+                                    ? "bg-[#c58b55]/15 font-semibold text-[#e5bd88]"
+                                    : "text-[#a99482] hover:bg-white/5 hover:text-white"
                                  }`}
                            >
                               <Icon size={18} />
@@ -836,6 +1257,8 @@ export default function Settings() {
                      })}
                   </div>
                </aside>
+
+               {/* SETTINGS PANEL */}
 
                <motion.div
                   key={activeSection}
@@ -847,13 +1270,22 @@ export default function Settings() {
                   <div className="mb-5 flex items-center justify-between">
                      <div>
                         <h2 className="text-xl font-bold">
-                           {sections.find((s) => s.id === activeSection)?.label}
+                           {
+                              sections.find(
+                                 (item) => item.id === activeSection
+                              )?.label
+                           }
                         </h2>
-                        <p className="mt-1 text-xs text-gray-500">
+
+                        <p className="mt-1 text-xs text-[#a99482]">
                            Update your website configuration below.
                         </p>
                      </div>
-                     <ImageIcon className="text-gray-600" size={22} />
+
+                     <ImageIcon
+                        className="text-[#806d5e]"
+                        size={22}
+                     />
                   </div>
 
                   {renderActiveSection()}
@@ -861,15 +1293,19 @@ export default function Settings() {
                   <div className="mt-6 flex justify-end">
                      <button
                         type="button"
-                        onClick={saveSettings}
+                        onClick={() => void saveSettings()}
                         disabled={saving}
-                        className="flex items-center gap-2 rounded-xl bg-amber-500 px-6 py-3 text-sm font-bold text-black transition hover:bg-amber-400 disabled:opacity-60"
+                        className="flex items-center gap-2 rounded-xl bg-[#c58b55] px-6 py-3 text-sm font-bold text-[#17120f] transition hover:bg-[#e5bd88] disabled:opacity-60"
                      >
                         {saving ? (
-                           <Loader2 size={17} className="animate-spin" />
+                           <Loader2
+                              size={17}
+                              className="animate-spin"
+                           />
                         ) : (
                            <Save size={17} />
                         )}
+
                         {saving ? "Saving..." : "Save Settings"}
                      </button>
                   </div>

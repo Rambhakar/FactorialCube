@@ -290,6 +290,7 @@ export default function Dashboard() {
                Authorization: `Bearer ${token}`,
             },
             credentials: "include",
+            cache: "no-store",
          });
 
          const result = await response.json().catch(() => ({})) as ContactNotificationResponse;
@@ -299,7 +300,11 @@ export default function Dashboard() {
          }
 
          const latest = (result.data?.enquiries || [])
-            .filter((item) => item.status === "new")
+            .filter((item) => String(item.status || "").toLowerCase() === "new")
+            .sort(
+               (a, b) =>
+                  new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+            )
             .slice(0, 20);
 
          const newlyArrived = latest.filter(
@@ -360,7 +365,11 @@ export default function Dashboard() {
       setReadNotificationIds((current) => {
          if (current.includes(id)) return current;
          const next = [...current, id].slice(-200);
-         localStorage.setItem(NOTIFICATION_READ_KEY, JSON.stringify(next));
+         try {
+            localStorage.setItem(NOTIFICATION_READ_KEY, JSON.stringify(next));
+         } catch (storageError) {
+            console.warn("Could not persist notification read state:", storageError);
+         }
          return next;
       });
    }, []);
@@ -369,13 +378,17 @@ export default function Dashboard() {
       const ids = contactNotifications.map((item) => item._id);
       setReadNotificationIds((current) => {
          const next = Array.from(new Set([...current, ...ids])).slice(-200);
-         localStorage.setItem(NOTIFICATION_READ_KEY, JSON.stringify(next));
+         try {
+            localStorage.setItem(NOTIFICATION_READ_KEY, JSON.stringify(next));
+         } catch (storageError) {
+            console.warn("Could not persist notification read state:", storageError);
+         }
          return next;
       });
    }, [contactNotifications]);
 
    async function enableDesktopNotifications() {
-      if (!("Notification" in window)) {
+      if (typeof window === "undefined" || !("Notification" in window)) {
          setNotificationPermission("unsupported");
          return;
       }
@@ -384,7 +397,7 @@ export default function Dashboard() {
          const permission = await Notification.requestPermission();
          setNotificationPermission(permission);
       } catch (permissionError) {
-         console.error("Notification permission error:", permissionError);
+         console.error("Browser notification permission error:", permissionError);
          setNotificationPermission(Notification.permission);
       }
    }
@@ -515,16 +528,25 @@ export default function Dashboard() {
             </div>
 
             <div className="flex flex-wrap items-center gap-3">
-               {/* Contact notification bell */}
-               <div className="relative">
+               {/* Contact notifications: mobile bottom sheet + desktop dropdown */}
+               <div className="relative z-[101]">
                   <button
                      type="button"
-                     onClick={() => setNotificationsOpen((open) => !open)}
+                     onClick={() => {
+                        const nextOpen = !notificationsOpen;
+                        setNotificationsOpen(nextOpen);
+                        if (nextOpen) void fetchContactNotifications(false);
+                     }}
                      aria-label={`Contact notifications${unreadNotifications.length ? `, ${unreadNotifications.length} unread` : ""}`}
                      aria-expanded={notificationsOpen}
-                     className="relative flex h-11 w-11 items-center justify-center rounded-xl border border-[#75563d]/70 bg-[#211914] text-[#e5bd88] transition hover:border-[#d5a36c] hover:bg-[#302219]"
+                     aria-controls="contact-notifications-panel"
+                     className="relative flex h-11 w-11 shrink-0 touch-manipulation items-center justify-center rounded-xl border border-[#75563d]/70 bg-[#211914] text-[#e5bd88] transition hover:border-[#d5a36c] hover:bg-[#302219] active:scale-95"
                   >
-                     {unreadNotifications.length > 0 ? <BellRing size={19} /> : <Bell size={19} />}
+                     {unreadNotifications.length > 0 ? (
+                        <BellRing size={19} />
+                     ) : (
+                        <Bell size={19} />
+                     )}
                      {unreadNotifications.length > 0 && (
                         <span className="absolute -right-1.5 -top-1.5 flex min-h-5 min-w-5 items-center justify-center rounded-full border-2 border-[#17120f] bg-[#d5a36c] px-1 text-[10px] font-black text-[#17120f]">
                            {unreadNotifications.length > 9 ? "9+" : unreadNotifications.length}
@@ -534,116 +556,206 @@ export default function Dashboard() {
 
                   <AnimatePresence>
                      {notificationsOpen && (
-                        <motion.div
-                           initial={{ opacity: 0, y: 8, scale: 0.98 }}
-                           animate={{ opacity: 1, y: 0, scale: 1 }}
-                           exit={{ opacity: 0, y: 8, scale: 0.98 }}
-                           transition={{ duration: 0.18 }}
-                           className="absolute right-0 top-14 z-50 w-[min(92vw,390px)] overflow-hidden rounded-2xl border border-[#75563d]/70 bg-[#211914] shadow-2xl shadow-black/50"
-                        >
-                           <div className="flex items-center justify-between border-b border-[#493528] px-4 py-4">
-                              <div>
-                                 <p className="text-sm font-bold text-[#f5ebdd]">Contact Notifications</p>
-                                 <p className="mt-1 text-[11px] text-[#998777]">New website enquiries</p>
-                              </div>
-                              <div className="flex items-center gap-2">
-                                 {unreadNotifications.length > 0 && (
+                        <>
+                           {/* Mobile backdrop closes the sheet when tapped */}
+                           <motion.button
+                              type="button"
+                              aria-label="Close notifications"
+                              onClick={() => setNotificationsOpen(false)}
+                              initial={{ opacity: 0 }}
+                              animate={{ opacity: 1 }}
+                              exit={{ opacity: 0 }}
+                              transition={{ duration: 0.18 }}
+                              className="fixed inset-0 z-[90] touch-none bg-black/65 backdrop-blur-[2px] sm:hidden"
+                           />
+
+                           {/* Mobile: fixed bottom sheet. Desktop: anchored dropdown. */}
+                           <motion.div
+                              id="contact-notifications-panel"
+                              role="dialog"
+                              aria-modal="true"
+                              aria-label="Contact notifications"
+                              initial={{ opacity: 0, y: 12, scale: 0.985 }}
+                              animate={{ opacity: 1, y: 0, scale: 1 }}
+                              exit={{ opacity: 0, y: 10, scale: 0.985 }}
+                              transition={{ duration: 0.2, ease: "easeOut" }}
+                              className="fixed inset-x-3 top-[calc(env(safe-area-inset-top)+5rem)] bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-[100] mx-auto flex w-auto max-w-[430px] flex-col overflow-hidden rounded-2xl border border-[#75563d]/80 bg-[#211914] shadow-2xl shadow-black/60 sm:absolute sm:inset-x-auto sm:bottom-auto sm:right-0 sm:top-14 sm:z-50 sm:max-h-[min(82vh,680px)] sm:w-[390px] sm:max-w-[min(92vw,390px)] sm:mx-0"
+                           >
+                              {/* PANEL HEADER */}
+                              <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[#493528] bg-[#261c16] px-4 py-4 sm:px-4">
+                                 <div className="flex min-w-0 items-center gap-3">
+                                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#d5a36c]/20 bg-[#d5a36c]/10 text-[#e5bd88]">
+                                       <BellRing size={19} />
+                                    </div>
+                                    <div className="min-w-0">
+                                       <p className="truncate text-sm font-bold text-[#f5ebdd]">
+                                          Notifications
+                                       </p>
+                                       <p className="mt-0.5 text-[11px] text-[#998777]">
+                                          {unreadNotifications.length > 0
+                                             ? `${unreadNotifications.length} unread website ${unreadNotifications.length === 1 ? "enquiry" : "enquiries"}`
+                                             : "Your latest website enquiries"}
+                                       </p>
+                                    </div>
+                                 </div>
+
+                                 <div className="flex shrink-0 items-center gap-1.5">
+                                    {unreadNotifications.length > 0 && (
+                                       <button
+                                          type="button"
+                                          onClick={markAllNotificationsRead}
+                                          className="rounded-lg px-2.5 py-2 text-[10px] font-bold text-[#d5a36c] transition hover:bg-[#d5a36c]/10 hover:text-[#f5ebdd] sm:text-[11px]"
+                                       >
+                                          <span className="inline-flex items-center gap-1.5">
+                                             <CheckCheck size={14} />
+                                             <span className="hidden sm:inline">Mark all read</span>
+                                             <span className="sm:hidden">Read all</span>
+                                          </span>
+                                       </button>
+                                    )}
                                     <button
                                        type="button"
-                                       onClick={markAllNotificationsRead}
-                                       className="inline-flex items-center gap-1 text-[10px] font-bold text-[#d5a36c] hover:text-[#f5ebdd]"
+                                       onClick={() => setNotificationsOpen(false)}
+                                       aria-label="Close notifications"
+                                       className="flex h-9 w-9 touch-manipulation items-center justify-center rounded-lg text-[#998777] transition hover:bg-white/5 hover:text-white active:scale-95"
                                     >
-                                       <CheckCheck size={13} /> Mark read
+                                       <X size={18} />
+                                    </button>
+                                 </div>
+                              </div>
+
+                              {/* ERROR / RETRY */}
+                              {notificationError && (
+                                 <div className="mx-3 mt-3 flex shrink-0 items-start gap-3 rounded-xl border border-red-500/20 bg-red-500/10 p-3 text-xs text-red-300">
+                                    <AlertCircle size={16} className="mt-0.5 shrink-0" />
+                                    <div className="min-w-0 flex-1">
+                                       <p className="leading-5">{notificationError}</p>
+                                       <button
+                                          type="button"
+                                          onClick={() => void fetchContactNotifications(false)}
+                                          className="mt-2 inline-flex items-center gap-1.5 font-bold text-[#e5bd88] hover:text-white"
+                                       >
+                                          <RefreshCw size={12} /> Try again
+                                       </button>
+                                    </div>
+                                 </div>
+                              )}
+
+                              {/* SCROLLABLE NOTIFICATION LIST */}
+                              <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-width:thin] [scrollbar-color:#75563d_transparent]">
+                                 {notificationsLoading ? (
+                                    <div className="flex flex-col items-center justify-center gap-3 px-4 py-12 text-xs text-[#a99582]">
+                                       <RefreshCw size={20} className="animate-spin text-[#d5a36c]" />
+                                       Checking new enquiries...
+                                    </div>
+                                 ) : contactNotifications.length === 0 ? (
+                                    <div className="flex min-h-[220px] flex-col items-center justify-center px-5 py-9 text-center">
+                                       <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-[#d5a36c]/20 bg-[#d5a36c]/10 text-[#d5a36c]">
+                                          <Bell size={23} />
+                                       </div>
+                                       <p className="mt-4 text-sm font-semibold text-[#f5ebdd]">
+                                          You're all caught up
+                                       </p>
+                                       <p className="mt-1 max-w-[240px] text-xs leading-5 text-[#998777]">
+                                          New website enquiries will appear here automatically.
+                                       </p>
+                                       <button
+                                          type="button"
+                                          onClick={() => void fetchContactNotifications(false)}
+                                          className="mt-4 inline-flex items-center gap-2 rounded-lg border border-[#75563d]/60 px-3 py-2 text-xs font-semibold text-[#e5bd88] transition hover:bg-[#302219]"
+                                       >
+                                          <RefreshCw size={13} /> Check now
+                                       </button>
+                                    </div>
+                                 ) : (
+                                    <div className="divide-y divide-[#493528]/70">
+                                       {contactNotifications.slice(0, 12).map((item) => {
+                                          const unread = !readNotificationIds.includes(item._id);
+                                          return (
+                                             <Link
+                                                key={item._id}
+                                                to="/fc-control/contact-enquiries"
+                                                onClick={() => {
+                                                   markNotificationRead(item._id);
+                                                   setNotificationsOpen(false);
+                                                }}
+                                                className={`flex touch-manipulation gap-3 px-4 py-3.5 transition hover:bg-[#302219] active:bg-[#38251b] ${unread ? "bg-[#d5a36c]/[0.055]" : ""}`}
+                                             >
+                                                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#75563d]/40 bg-[#d5a36c]/10 text-xs font-black text-[#e5bd88]">
+                                                   {getNotificationInitials(item.name)}
+                                                </div>
+                                                <div className="min-w-0 flex-1">
+                                                   <div className="flex items-center justify-between gap-2">
+                                                      <p className="truncate text-xs font-bold text-[#f5ebdd]">
+                                                         {item.name}
+                                                      </p>
+                                                      {unread && (
+                                                         <span className="h-2 w-2 shrink-0 rounded-full bg-[#d5a36c] shadow-[0_0_8px_#d5a36c]" />
+                                                      )}
+                                                   </div>
+                                                   <p className="mt-1 truncate text-[11px] text-[#d5a36c]">
+                                                      {item.service || "General enquiry"}
+                                                   </p>
+                                                   <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-[#806b58]">
+                                                      <span className="inline-flex items-center gap-1">
+                                                         <Clock3 size={11} />
+                                                         {formatNotificationTime(item.createdAt)}
+                                                      </span>
+                                                      {item.phone && (
+                                                         <span className="inline-flex items-center gap-1">
+                                                            <Phone size={11} />
+                                                            {item.phone}
+                                                         </span>
+                                                      )}
+                                                   </div>
+                                                </div>
+                                                <ArrowUpRight size={15} className="mt-1 shrink-0 text-[#806b58]" />
+                                             </Link>
+                                          );
+                                       })}
+                                    </div>
+                                 )}
+                              </div>
+
+                              {/* PANEL FOOTER */}
+                              <div className="shrink-0 space-y-2 border-t border-[#493528] bg-[#1d1712] p-3">
+                                 {notificationPermission === "default" && (
+                                    <button
+                                       type="button"
+                                       onClick={() => void enableDesktopNotifications()}
+                                       className="flex min-h-10 w-full touch-manipulation items-center justify-center gap-2 rounded-lg border border-[#75563d]/60 px-3 py-2.5 text-xs font-semibold text-[#d9cabb] transition hover:bg-[#302219] active:scale-[0.99]"
+                                    >
+                                       <ShieldCheck size={14} /> Enable browser alerts
                                     </button>
                                  )}
-                                 <button
-                                    type="button"
+                                 {notificationPermission === "granted" && (
+                                    <p className="flex items-center justify-center gap-2 py-1 text-[10px] text-emerald-400">
+                                       <CheckCircle2 size={13} /> Browser alerts are allowed while the dashboard is open
+                                    </p>
+                                 )}
+                                 {notificationPermission === "denied" && (
+                                    <p className="px-2 py-1 text-center text-[10px] leading-4 text-[#998777]">
+                                       Browser alerts are blocked. Allow notifications in your browser settings to enable them.
+                                    </p>
+                                 )}
+                                 {notificationPermission === "unsupported" && (
+                                    <p className="px-2 py-1 text-center text-[10px] text-[#998777]">
+                                       In-app notifications are available in this browser.
+                                    </p>
+                                 )}
+                                 <Link
+                                    to="/fc-control/contact-enquiries"
                                     onClick={() => setNotificationsOpen(false)}
-                                    aria-label="Close notifications"
-                                    className="rounded-lg p-1.5 text-[#998777] hover:bg-white/5 hover:text-white"
+                                    className="flex min-h-11 touch-manipulation items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-[#d5a36c] to-[#a96d3e] px-3 py-3 text-xs font-bold text-[#17120f] transition hover:brightness-110 active:scale-[0.99]"
                                  >
-                                    <X size={16} />
-                                 </button>
-                              </div>
-                           </div>
-
-                           {notificationError && (
-                              <div className="m-3 rounded-xl border border-red-500/20 bg-red-500/10 p-3 text-xs text-red-300">
-                                 {notificationError}
-                              </div>
-                           )}
-
-                           <div className="max-h-[360px] overflow-y-auto">
-                              {notificationsLoading ? (
-                                 <div className="flex items-center justify-center gap-2 px-4 py-10 text-xs text-[#a99582]">
-                                    <RefreshCw size={15} className="animate-spin" /> Checking new enquiries...
-                                 </div>
-                              ) : contactNotifications.length === 0 ? (
-                                 <div className="px-5 py-9 text-center">
-                                    <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl bg-[#d5a36c]/10 text-[#d5a36c]">
-                                       <Bell size={20} />
-                                    </div>
-                                    <p className="mt-3 text-sm font-semibold text-[#f5ebdd]">You're all caught up</p>
-                                    <p className="mt-1 text-xs text-[#998777]">New contact enquiries will appear here.</p>
-                                 </div>
-                              ) : (
-                                 contactNotifications.slice(0, 8).map((item) => {
-                                    const unread = !readNotificationIds.includes(item._id);
-                                    return (
-                                       <Link
-                                          key={item._id}
-                                          to="/admin/contact-enquiries"
-                                          onClick={() => {
-                                             markNotificationRead(item._id);
-                                             setNotificationsOpen(false);
-                                          }}
-                                          className={`flex gap-3 border-b border-[#493528]/70 px-4 py-3 transition hover:bg-[#302219] ${unread ? "bg-[#d5a36c]/[0.045]" : ""}`}
-                                       >
-                                          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#75563d]/40 bg-[#d5a36c]/10 text-xs font-black text-[#e5bd88]">
-                                             {getNotificationInitials(item.name)}
-                                          </div>
-                                          <div className="min-w-0 flex-1">
-                                             <div className="flex items-center justify-between gap-2">
-                                                <p className="truncate text-xs font-bold text-[#f5ebdd]">{item.name}</p>
-                                                {unread && <span className="h-2 w-2 shrink-0 rounded-full bg-[#d5a36c]" />}
-                                             </div>
-                                             <p className="mt-1 truncate text-[11px] text-[#d5a36c]">{item.service}</p>
-                                             <p className="mt-1 text-[10px] text-[#806b58]">{formatNotificationTime(item.createdAt)}</p>
-                                          </div>
-                                       </Link>
-                                    );
-                                 })
-                              )}
-                           </div>
-
-                           <div className="space-y-2 border-t border-[#493528] p-3">
-                              {notificationPermission === "default" && (
-                                 <button
-                                    type="button"
-                                    onClick={() => void enableDesktopNotifications()}
-                                    className="flex w-full items-center justify-center gap-2 rounded-lg border border-[#75563d]/60 px-3 py-2.5 text-xs font-semibold text-[#d9cabb] transition hover:bg-[#302219]"
-                                 >
-                                    <ShieldCheck size={14} /> Enable desktop alerts
-                                 </button>
-                              )}
-                              {notificationPermission === "granted" && (
-                                 <p className="flex items-center justify-center gap-2 text-[10px] text-emerald-400">
-                                    <CheckCircle2 size={13} /> Desktop alerts enabled
+                                    View all enquiries <ExternalLink size={14} />
+                                 </Link>
+                                 <p className="text-center text-[10px] text-[#705e50]">
+                                    Automatically checks every 30 seconds
                                  </p>
-                              )}
-                              {notificationPermission === "denied" && (
-                                 <p className="text-center text-[10px] text-[#806b58]">Desktop alerts blocked in browser settings</p>
-                              )}
-                              <Link
-                                 to="/admin/contact-enquiries"
-                                 onClick={() => setNotificationsOpen(false)}
-                                 className="flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-[#d5a36c] to-[#a96d3e] px-3 py-2.5 text-xs font-bold text-[#17120f] transition hover:brightness-110"
-                              >
-                                 View all enquiries <ExternalLink size={13} />
-                              </Link>
-                              <p className="text-center text-[10px] text-[#705e50]">Auto-checks every 30 seconds</p>
-                           </div>
-                        </motion.div>
+                              </div>
+                           </motion.div>
+                        </>
                      )}
                   </AnimatePresence>
                </div>
@@ -703,7 +815,7 @@ export default function Dashboard() {
                      <BellRing size={18} className="shrink-0" />
                      <span className="truncate font-semibold">{notificationToast}</span>
                      <Link
-                        to="/admin/contact-enquiries"
+                        to="/fc-control/contact-enquiries"
                         onClick={() => setNotificationToast("")}
                         className="shrink-0 text-xs font-bold underline underline-offset-4"
                      >
@@ -985,7 +1097,7 @@ export default function Dashboard() {
                   <p className="mt-2 text-xs text-[#a99582]">Latest customer enquiries received through your website</p>
                </div>
                <Link
-                  to="/admin/contact-enquiries"
+                  to="/fc-control/contact-enquiries"
                   className="inline-flex items-center gap-2 text-xs font-bold text-[#d5a36c] transition hover:text-[#f5ebdd]"
                >
                   Manage enquiries <ArrowUpRight size={15} />
@@ -1017,7 +1129,7 @@ export default function Dashboard() {
                      return (
                         <Link
                            key={item._id}
-                           to="/admin/contact-enquiries"
+                           to="/fc-control/contact-enquiries"
                            onClick={() => markNotificationRead(item._id)}
                            className={`group rounded-xl border p-4 transition hover:-translate-y-0.5 hover:border-[#d5a36c]/50 ${isUnread ? "border-[#75563d]/70 bg-[#302219]/80" : "border-[#493528] bg-[#17120f]/70"}`}
                         >

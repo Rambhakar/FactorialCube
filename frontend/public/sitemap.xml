@@ -1,0 +1,56 @@
+
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+
+  <!-- Main Website -->
+  <url>
+    <loc>https://factorialcube.in/</loc>
+  </url>
+  <url>
+    <loc>https://factorialcube.in/about</loc>
+  </url>
+  <url>
+    <loc>https://factorialcube.in/services</loc>
+  </url>
+  <url>
+    <loc>https://factorialcube.in/portfolio</loc>
+  </url>
+  <url>
+    <loc>https://factorialcube.in/pricing</loc>
+  </url>
+  <url>
+    <loc>https://factorialcube.in/certificates</loc>
+  </url>
+  <url>
+    <loc>https://factorialcube.in/testimonials</loc>
+  </url>
+  <url>
+    <loc>https://factorialcube.in/contact</loc>
+  </url>
+
+  <!-- Location SEO Pages -->
+  <url>
+    <loc>https://factorialcube.in/website-development-jodhpur</loc>
+  </url>
+  <url>
+    <loc>https://factorialcube.in/website-development-rajasthan</loc>
+  </url>
+
+  <!-- Industry SEO Pages -->
+  <url>
+    <loc>https://factorialcube.in/school-website-development</loc>
+  </url>
+  <url>
+    <loc>https://factorialcube.in/college-website-development</loc>
+  </url>
+  <url>
+    <loc>https://factorialcube.in/restaurant-website-development</loc>
+  </url>
+  <url>
+    <loc>https://factorialcube.in/ecommerce-website-development</loc>
+  </url>
+  <url>
+    <loc>https://factorialcube.in/business-website-development</loc>
+  </url>
+
+</urlset>
