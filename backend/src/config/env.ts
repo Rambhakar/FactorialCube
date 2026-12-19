@@ -134,19 +134,7 @@ const envSchema = z
          });
       }
 
-      // Production requires at least one payment gateway.
-      if (
-         data.NODE_ENV === "production" &&
-         phonePeConfigured === 0 &&
-         !(data.RAZORPAY_KEY_ID && data.RAZORPAY_KEY_SECRET)
-      ) {
-         ctx.addIssue({
-            code: "custom",
-            path: ["RAZORPAY_KEY_ID"],
-            message:
-               "Configure at least one payment gateway before production.",
-         });
-      }
+    
 
       if (
          data.NODE_ENV === "production" &&
