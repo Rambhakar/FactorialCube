@@ -1,5 +1,5 @@
 import type { Request, Response } from "express";
-import { isValidObjectId } from "mongoose";
+import mongoose, { isValidObjectId, type ClientSession } from "mongoose";
 
 import User from "../models/User.js";
 import Project from "../models/Project.js";
@@ -7,51 +7,85 @@ import Invoice from "../models/Invoice.js";
 import Payment from "../models/Payment.js";
 import Subscription from "../models/Subscription.js";
 import Support from "../models/Support.js";
-
 import { isDatabaseConnected } from "../config/database.js";
 
-// ==========================================
-// DELETE ADMIN CLIENT
-// DELETE /api/v1/admin/clients/:clientId
-// ==========================================
+type DeleteSummary = {
+   payments: number;
+   invoices: number;
+   subscriptions: number;
+   supportTickets: number;
+   projects: number;
+   clients: number;
+};
 
+function isTransactionUnsupported(error: unknown): boolean {
+   if (!error || typeof error !== "object") return false;
+
+   const candidate = error as {
+      code?: number;
+      codeName?: string;
+      message?: string;
+   };
+
+   const message = String(candidate.message ?? "");
+
+   return (
+      (candidate.code === 20 || candidate.codeName === "IllegalOperation") &&
+      /transaction/i.test(message)
+   ) || /Transaction numbers are only allowed on a replica set member or mongos/i.test(message);
+}
+
+/**
+ * Permanently deletes a client and the business records directly linked to it.
+ *
+ * Delete order matters:
+ * 1. Payments (they reference invoices/projects)
+ * 2. Invoices, subscriptions and support tickets
+ * 3. Projects
+ * 4. Client account (always last)
+ *
+ * Uses a MongoDB transaction when the database supports it. For a standalone
+ * local MongoDB server, it falls back to ordered, idempotent deleteMany calls.
+ * In fallback mode, if a step fails, the client account is retained and the
+ * endpoint can safely be retried to finish the remaining cleanup.
+ *
+ * DELETE /api/v1/admin/clients/:clientId
+ */
 export async function deleteAdminClient(
    req: Request,
    res: Response
 ): Promise<void> {
+   if (req.user?.role !== "admin") {
+      res.status(403).json({
+         success: false,
+         message: "Admin access required.",
+      });
+      return;
+   }
+
+   if (!isDatabaseConnected()) {
+      res.status(503).json({
+         success: false,
+         message: "Database is currently unavailable.",
+      });
+      return;
+   }
+
+   const clientId = String(req.params.clientId ?? "");
+
+   if (!isValidObjectId(clientId)) {
+      res.status(400).json({
+         success: false,
+         message: "Invalid client ID.",
+      });
+      return;
+   }
+
+   const objectId = new mongoose.Types.ObjectId(clientId);
+
    try {
-      // ADMIN AUTHORIZATION
-      if (req.user?.role !== "admin") {
-         res.status(403).json({
-            success: false,
-            message: "Admin access required.",
-         });
-         return;
-      }
-
-      // DATABASE CONNECTION CHECK
-      if (!isDatabaseConnected()) {
-         res.status(503).json({
-            success: false,
-            message: "Database is currently unavailable.",
-         });
-         return;
-      }
-
-      // CLIENT ID
-      const clientId = String(req.params.clientId ?? "");
-
-      if (!isValidObjectId(clientId)) {
-         res.status(400).json({
-            success: false,
-            message: "Invalid client ID.",
-         });
-         return;
-      }
-
-      // FIND CLIENT
       const client = await User.findOne({
-         _id: clientId,
+         _id: objectId,
          role: "client",
       })
          .select("_id firstName lastName email")
@@ -65,90 +99,107 @@ export async function deleteAdminClient(
          return;
       }
 
-      // CHECK LINKED BUSINESS RECORDS
-      // Existing financial and project history must be preserved.
+      const createEmptySummary = (): DeleteSummary => ({
+         payments: 0,
+         invoices: 0,
+         subscriptions: 0,
+         supportTickets: 0,
+         projects: 0,
+         clients: 0,
+      });
 
-      const [
-         projects,
-         invoices,
-         payments,
-         subscriptions,
-         supportTickets,
-      ] = await Promise.all([
-         Project.countDocuments({ client: clientId }),
-         Invoice.countDocuments({ client: clientId }),
-         Payment.countDocuments({ client: clientId }),
-         Subscription.countDocuments({ client: clientId }),
-         Support.countDocuments({ client: clientId }),
-      ]);
+      const summary = createEmptySummary();
 
-      const linkedRecords = {
-         projects,
-         invoices,
-         payments,
-         subscriptions,
-         supportTickets,
+      const deleteInOrder = async (session?: ClientSession) => {
+         const options = session ? { session } : undefined;
+
+         const payments = await Payment.deleteMany({ client: objectId }, options);
+         summary.payments = payments.deletedCount ?? 0;
+
+         const invoices = await Invoice.deleteMany({ client: objectId }, options);
+         summary.invoices = invoices.deletedCount ?? 0;
+
+         const subscriptions = await Subscription.deleteMany(
+            { client: objectId },
+            options
+         );
+         summary.subscriptions = subscriptions.deletedCount ?? 0;
+
+         const supportTickets = await Support.deleteMany(
+            { client: objectId },
+            options
+         );
+         summary.supportTickets = supportTickets.deletedCount ?? 0;
+
+         const projects = await Project.deleteMany({ client: objectId }, options);
+         summary.projects = projects.deletedCount ?? 0;
+
+         const deletedClient = await User.deleteOne(
+            { _id: objectId, role: "client" },
+            options
+         );
+         summary.clients = deletedClient.deletedCount ?? 0;
+
+         if (summary.clients !== 1) {
+            throw new Error(
+               "Client account was not deleted. The cleanup was stopped for safety."
+            );
+         }
       };
 
-      const totalLinkedRecords = Object.values(
-         linkedRecords
-      ).reduce((total, count) => total + count, 0);
+      let usedTransaction = false;
+      const session = await mongoose.startSession();
 
-      // BLOCK PERMANENT DELETION IF HISTORY EXISTS
-      if (totalLinkedRecords > 0) {
-         res.status(409).json({
-            success: false,
-            message:
-               "This client has linked business records. Suspend the account instead of permanently deleting it, so project, billing and support history remains intact.",
-            data: {
-               clientId,
-               linkedRecords,
-               totalLinkedRecords,
-            },
-         });
-         return;
+      try {
+         try {
+            await session.withTransaction(async () => {
+               Object.assign(summary, createEmptySummary());
+               await deleteInOrder(session);
+            });
+            usedTransaction = true;
+         } catch (transactionError) {
+            if (!isTransactionUnsupported(transactionError)) {
+               throw transactionError;
+            }
+
+            // Transactions are unavailable on standalone MongoDB. Retry using
+            // ordered deletes; the client remains the final operation.
+            Object.assign(summary, createEmptySummary());
+            await deleteInOrder();
+         }
+      } finally {
+         await session.endSession();
       }
 
-      // DELETE ONLY THE CLIENT ACCOUNT
-      const deletedClient = await User.findOneAndDelete({
-         _id: clientId,
-         role: "client",
-      })
-         .select("_id firstName lastName email")
-         .lean();
-
-      if (!deletedClient) {
-         res.status(404).json({
-            success: false,
-            message: "Client account was not found or was already deleted.",
-         });
-         return;
-      }
-
-      // SUCCESS RESPONSE
       res.status(200).json({
          success: true,
-         message: "Client account permanently deleted successfully.",
+         message: "Client and linked business records permanently deleted successfully.",
          data: {
             client: {
-               id: String(deletedClient._id),
-               name: `${deletedClient.firstName ?? ""} ${deletedClient.lastName ?? ""
-                  }`.trim(),
-               email: deletedClient.email,
+               id: String(client._id),
+               name: `${client.firstName ?? ""} ${client.lastName ?? ""}`.trim(),
+               email: client.email,
             },
+            deletedRecords: {
+               projects: summary.projects,
+               invoices: summary.invoices,
+               payments: summary.payments,
+               subscriptions: summary.subscriptions,
+               supportTickets: summary.supportTickets,
+            },
+            transactionUsed: usedTransaction,
          },
       });
    } catch (error) {
       req.log?.error(
-         { err: error },
-         "Delete admin client error"
+         { err: error, clientId },
+         "Cascade delete admin client error"
       );
 
       res.status(500).json({
          success: false,
-         message: "Unable to delete client account right now.",
+         message:
+            "Client cleanup could not be completed. The client account is retained when a linked-record deletion fails. Check the server log, then retry the deletion.",
       });
    }
 }
-
-

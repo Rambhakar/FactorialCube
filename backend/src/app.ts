@@ -1,4 +1,3 @@
-
 import express, {
    type ErrorRequestHandler,
    type Request,
@@ -20,21 +19,27 @@ import { env } from "./config/env.js";
 // ==========================================
 
 import authRoutes from "./routes/authRoutes.js";
+
 import adminRoutes from "./routes/adminRoutes.js";
 import adminClientDeleteRoutes from "./routes/adminClientDeleteRoutes.js";
 
 import projectRoutes from "./routes/projectRoutes.js";
+
 import clientRoutes from "./routes/clientRoutes.js";
+import clientPasswordRoutes from "./routes/clientPasswordRoutes.js";
 import clientInvoiceRoutes from "./routes/clientInvoiceRoutes.js";
+
 import invoiceRoutes from "./routes/invoiceRoutes.js";
 import paymentRoutes from "./routes/paymentRoutes.js";
 import subscriptionRoutes from "./routes/subscriptionRoutes.js";
 import supportRoutes from "./routes/supportRoutes.js";
+
 import packageRoutes from "./routes/packageRoutes.js";
 import serviceRoutes from "./routes/serviceRoutes.js";
 import portfolioRoutes from "./routes/portfolioRoutes.js";
 import certificateRoutes from "./routes/certificateRoutes.js";
 import testimonialRoutes from "./routes/testimonialRoutes.js";
+
 import settingRoutes from "./routes/settingRoutes.js";
 import notificationRoutes from "./routes/notificationRoutes.js";
 import contactRoutes from "./routes/contactRoutes.js";
@@ -112,10 +117,10 @@ app.use(
 
 // ==========================================
 // WEBHOOK RAW BODY
+// IMPORTANT: BEFORE express.json()
 // ==========================================
 
-// Must be registered before express.json().
-// Razorpay signature verification needs the original raw body.
+// Razorpay signature verification requires the original raw body.
 
 app.use(
    "/api/v1/webhooks/razorpay",
@@ -189,6 +194,7 @@ app.use("/api/v1/auth", authRoutes);
 
 // ==========================================
 // ADMIN CLIENT DELETE ROUTES
+// IMPORTANT: BEFORE GENERAL ADMIN ROUTES
 // ==========================================
 
 app.use(
@@ -203,13 +209,23 @@ app.use(
 app.use("/api/v1/admin", adminRoutes);
 
 // ==========================================
-// PROJECT ROUTES
+// ADMIN PROJECT ROUTES
 // ==========================================
 
 app.use("/api/v1/admin/projects", projectRoutes);
 
 // ==========================================
-// CLIENT ROUTES
+// CLIENT PASSWORD ROUTES
+// IMPORTANT: BEFORE GENERAL CLIENT ROUTES
+// ==========================================
+
+app.use(
+   "/api/v1/client",
+   clientPasswordRoutes
+);
+
+// ==========================================
+// GENERAL CLIENT ROUTES
 // ==========================================
 
 app.use("/api/v1/client", clientRoutes);
@@ -218,13 +234,19 @@ app.use("/api/v1/client", clientRoutes);
 // CLIENT INVOICE ROUTES
 // ==========================================
 
-app.use("/api/v1/client/invoices", clientInvoiceRoutes);
+app.use(
+   "/api/v1/client/invoices",
+   clientInvoiceRoutes
+);
 
 // ==========================================
 // ADMIN INVOICE ROUTES
 // ==========================================
 
-app.use("/api/v1/admin/invoices", invoiceRoutes);
+app.use(
+   "/api/v1/admin/invoices",
+   invoiceRoutes
+);
 
 // ==========================================
 // PAYMENT ROUTES
@@ -244,7 +266,10 @@ app.use("/api/v1/payments", paymentRoutes);
 // SUBSCRIPTION ROUTES
 // ==========================================
 
-app.use("/api/v1/subscriptions", subscriptionRoutes);
+app.use(
+   "/api/v1/subscriptions",
+   subscriptionRoutes
+);
 
 // ==========================================
 // SUPPORT ROUTES
@@ -280,25 +305,37 @@ app.use("/api/v1", certificateRoutes);
 // TESTIMONIAL ROUTES
 // ==========================================
 
-app.use("/api/v1/testimonials", testimonialRoutes);
+app.use(
+   "/api/v1/testimonials",
+   testimonialRoutes
+);
 
 // ==========================================
-// SETTINGS ROUTES
+// WEBSITE SETTINGS ROUTES
 // ==========================================
 
-app.use("/api/v1/settings", settingRoutes);
+app.use(
+   "/api/v1/settings",
+   settingRoutes
+);
 
 // ==========================================
 // NOTIFICATION ROUTES
 // ==========================================
 
-app.use("/api/v1/notifications", notificationRoutes);
+app.use(
+   "/api/v1/notifications",
+   notificationRoutes
+);
 
 // ==========================================
 // CONTACT ENQUIRY ROUTES
 // ==========================================
 
-app.use("/api/v1/contact", contactRoutes);
+app.use(
+   "/api/v1/contact",
+   contactRoutes
+);
 
 // ==========================================
 // 404 HANDLER
@@ -359,5 +396,9 @@ const errorHandler: ErrorRequestHandler = (
 };
 
 app.use(errorHandler);
+
+// ==========================================
+// EXPORT APP
+// ==========================================
 
 export default app;
