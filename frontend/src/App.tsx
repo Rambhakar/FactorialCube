@@ -49,6 +49,13 @@ import ClientProfile from "./pages/client/ClientProfile";
 import ClientSettings from "./pages/client/ClientSettings";
 
 // ======================================================
+// CUSTOM ADMIN URLS
+// ======================================================
+
+const ADMIN_LOGIN_PATH = "/fc-control-login";
+const ADMIN_PANEL_PATH = "/fc-control";
+
+// ======================================================
 // 404 PAGE
 // ======================================================
 
@@ -85,8 +92,8 @@ export default function App() {
       <Routes>
 
         {/* ==========================================
-                PUBLIC WEBSITE
-            ========================================== */}
+              PUBLIC WEBSITE
+        ========================================== */}
 
         <Route element={<WebsiteLayout />}>
           <Route index element={<Home />} />
@@ -101,29 +108,34 @@ export default function App() {
         </Route>
 
         {/* ==========================================
-                AUTHENTICATION
-            ========================================== */}
+              AUTHENTICATION
+        ========================================== */}
 
+        {/* CUSTOM ADMIN LOGIN */}
         <Route
-          path="/admin-login"
+          path={ADMIN_LOGIN_PATH}
           element={<AdminLogin />}
         />
 
+        {/* CLIENT LOGIN UNCHANGED */}
         <Route
           path="/client-login"
           element={<ClientLogin />}
         />
 
         {/* ==========================================
-                ADMIN PANEL
-            ========================================== */}
+              PROTECTED ADMIN PANEL
+        ========================================== */}
 
         <Route
           element={
             <ProtectedRoute allowedRoles={["admin"]} />
           }
         >
-          <Route path="/admin" element={<AdminLayout />}>
+          <Route
+            path={ADMIN_PANEL_PATH}
+            element={<AdminLayout />}
+          >
 
             <Route
               index
@@ -190,8 +202,6 @@ export default function App() {
               element={<Support />}
             />
 
-            {/* CONTACT ENQUIRIES */}
-
             <Route
               path="contact-enquiries"
               element={<ContactEnquiries />}
@@ -206,8 +216,8 @@ export default function App() {
         </Route>
 
         {/* ==========================================
-                CLIENT PORTAL
-            ========================================== */}
+              PROTECTED CLIENT PORTAL
+        ========================================== */}
 
         <Route
           element={
@@ -270,8 +280,8 @@ export default function App() {
         </Route>
 
         {/* ==========================================
-                FALLBACK 404
-            ========================================== */}
+              FALLBACK
+        ========================================== */}
 
         <Route
           path="*"

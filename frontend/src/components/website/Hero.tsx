@@ -13,7 +13,7 @@ export default function Hero() {
    return (
       <section
          id="home"
-         className="relative flex min-h-screen items-center overflow-hidden bg-[#17120f] px-6 pb-16 pt-32"
+         className="relative flex min-h-screen items-center overflow-hidden bg-[#17120f] px-6 pb-10 pt-20"
       >
          {/* Background Effects */}
          <div className="pointer-events-none absolute -left-40 top-40 h-96 w-96 rounded-full bg-[#a35f32]/20 blur-[130px]" />

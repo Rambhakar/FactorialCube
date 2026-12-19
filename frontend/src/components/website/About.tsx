@@ -34,10 +34,10 @@ const values = [
 
 export default function About() {
    return (
-      <section id="about" className="relative overflow-hidden bg-[#1c1511] px-6 py-28">
+      <section id="about" className="relative overflow-hidden bg-[#1c1511] px-6 py-20 pb-10">
          <div className="absolute -right-40 top-20 h-96 w-96 rounded-full bg-[#a9693c]/10 blur-[120px]" />
 
-         <div className="relative mx-auto grid max-w-7xl items-center gap-16 lg:grid-cols-2">
+         <div className="relative mx-auto grid max-w-7xl items-center gap-12 lg:grid-cols-2">
 
             <motion.div
                initial={{ opacity: 0, x: -45 }}
@@ -45,7 +45,7 @@ export default function About() {
                viewport={{ once: true, amount: 0.2 }}
                transition={{ duration: 0.8 }}
             >
-               <div className="mb-6 flex items-center gap-3 text-sm font-semibold tracking-[0.3em] text-[#d5a36c]">
+               <div className="mb-6 flex items-center gap-2 text-sm font-semibold tracking-[0.3em] text-[#d5a36c]">
                   <Sparkles size={17} />
                   WHO WE ARE
                </div>

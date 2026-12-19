@@ -180,7 +180,7 @@ export default function ClientSidebar({ open, onClose }: Props) {
                <div className="flex items-center gap-3">
                   <div className="relative flex h-11 w-15 items-center justify-center rounded-[14px] ">
                      {/* <Layers3 size={23} strokeWidth={2.25} /> */}
-                     <img src="/public/fc-logo.png" alt="Client Logo" />
+                     <img src="/public/Factorialcube-logo.png" alt="Client Logo" />
                      <span className="absolute -bottom-1 -right-0 h-3 w-3 rounded-full border-2 border-[#15100d] bg-emerald-400" />
                   </div>
 

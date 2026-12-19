@@ -17,7 +17,6 @@ import {
    Headset,
    Settings,
    LogOut,
-   Layers3,
    X,
    Loader2,
    ChevronRight,
@@ -26,6 +25,13 @@ import {
 } from "lucide-react";
 
 import { useAuth } from "../../context/AuthContext";
+
+// ==========================================
+// ADMIN ROUTES
+// ==========================================
+
+const ADMIN_LOGIN_PATH = "/fc-control-login";
+const ADMIN_BASE_PATH = "/fc-control";
 
 // ==========================================
 // ADMIN NAVIGATION
@@ -37,126 +43,118 @@ const navigation = [
       items: [
          {
             name: "Dashboard",
-            path: "/admin/dashboard",
+            path: `${ADMIN_BASE_PATH}/dashboard`,
             icon: LayoutDashboard,
-            color: "text-sky-400",
-            bg: "bg-sky-400/10",
+            color: "text-[#e5bd88]",
+            bg: "bg-[#d5a36c]/10",
          },
       ],
    },
-
    {
       title: "MANAGEMENT",
       items: [
          {
             name: "Clients",
-            path: "/admin/clients",
+            path: `${ADMIN_BASE_PATH}/clients`,
             icon: Users,
             color: "text-emerald-400",
             bg: "bg-emerald-400/10",
          },
          {
             name: "Projects",
-            path: "/admin/projects",
+            path: `${ADMIN_BASE_PATH}/projects`,
             icon: FolderKanban,
-            color: "text-violet-400",
+            color: "text-violet-300",
             bg: "bg-violet-400/10",
          },
          {
             name: "Invoices",
-            path: "/admin/invoices",
+            path: `${ADMIN_BASE_PATH}/invoices`,
             icon: ReceiptText,
-            color: "text-amber-400",
+            color: "text-amber-300",
             bg: "bg-amber-400/10",
          },
          {
             name: "Payments",
-            path: "/admin/payments",
+            path: `${ADMIN_BASE_PATH}/payments`,
             icon: CreditCard,
-            color: "text-green-400",
-            bg: "bg-green-400/10",
+            color: "text-emerald-400",
+            bg: "bg-emerald-400/10",
          },
          {
             name: "Subscriptions",
-            path: "/admin/subscriptions",
+            path: `${ADMIN_BASE_PATH}/subscriptions`,
             icon: RefreshCw,
-            color: "text-cyan-400",
+            color: "text-cyan-300",
             bg: "bg-cyan-400/10",
          },
       ],
    },
-
    {
       title: "WEBSITE CONTENT",
       items: [
          {
             name: "Services",
-            path: "/admin/services",
+            path: `${ADMIN_BASE_PATH}/services`,
             icon: BriefcaseBusiness,
-            color: "text-orange-400",
+            color: "text-orange-300",
             bg: "bg-orange-400/10",
          },
          {
             name: "Packages",
-            path: "/admin/packages",
+            path: `${ADMIN_BASE_PATH}/packages`,
             icon: Package,
-            color: "text-pink-400",
+            color: "text-pink-300",
             bg: "bg-pink-400/10",
          },
          {
             name: "Portfolio",
-            path: "/admin/portfolio",
+            path: `${ADMIN_BASE_PATH}/portfolio`,
             icon: Image,
-            color: "text-indigo-400",
+            color: "text-indigo-300",
             bg: "bg-indigo-400/10",
          },
          {
             name: "Certificates",
-            path: "/admin/certificates",
+            path: `${ADMIN_BASE_PATH}/certificates`,
             icon: Award,
-            color: "text-yellow-400",
+            color: "text-yellow-300",
             bg: "bg-yellow-400/10",
          },
          {
             name: "Testimonials",
-            path: "/admin/testimonials",
+            path: `${ADMIN_BASE_PATH}/testimonials`,
             icon: MessageSquareQuote,
-            color: "text-rose-400",
+            color: "text-rose-300",
             bg: "bg-rose-400/10",
          },
       ],
    },
-
-   // ==========================================
-   // CUSTOMER ENQUIRIES
-   // ==========================================
-
    {
       title: "LEADS & ENQUIRIES",
       items: [
          {
             name: "Contact Enquiries",
-            path: "/admin/contact-enquiries",
+            path: `${ADMIN_BASE_PATH}/contact-enquiries`,
             icon: Mail,
-            color: "text-amber-400",
+            color: "text-amber-300",
             bg: "bg-amber-400/10",
          },
       ],
    },
-
    {
       title: "SYSTEM",
       items: [
          {
             name: "Support",
-            path: "/admin/support",
+            path: `${ADMIN_BASE_PATH}/support`,
             icon: Headset,
-            color: "text-teal-400",
+            color: "text-teal-300",
             bg: "bg-teal-400/10",
          },
          {
             name: "Settings",
-            path: "/admin/settings",
+            path: `${ADMIN_BASE_PATH}/settings`,
             icon: Settings,
             color: "text-slate-300",
             bg: "bg-slate-400/10",
@@ -187,6 +185,7 @@ export default function AdminSidebar({
    const { logout } = useAuth();
 
    const [loggingOut, setLoggingOut] = useState(false);
+   const [logoutError, setLogoutError] = useState("");
 
    // ==========================================
    // LOGOUT
@@ -196,16 +195,23 @@ export default function AdminSidebar({
       if (loggingOut) return;
 
       setLoggingOut(true);
+      setLogoutError("");
 
       try {
          await logout();
-      } finally {
+
          onClose();
 
-         navigate("/admin-login", {
+         navigate(ADMIN_LOGIN_PATH, {
             replace: true,
          });
-
+      } catch (error) {
+         setLogoutError(
+            error instanceof Error
+               ? error.message
+               : "Unable to logout. Please try again."
+         );
+      } finally {
          setLoggingOut(false);
       }
    };
@@ -217,7 +223,6 @@ export default function AdminSidebar({
    return (
       <>
          {/* MOBILE OVERLAY */}
-
          {open && (
             <button
                type="button"
@@ -228,33 +233,39 @@ export default function AdminSidebar({
          )}
 
          {/* SIDEBAR */}
-
          <aside
             aria-label="Admin navigation"
+            aria-hidden={!open}
             className={`
-               fixed inset-y-0 left-0 z-50
-               flex w-[270px] flex-col
-               border-r border-[#493528]/70
-               bg-[#17120f]
-               shadow-2xl shadow-black/30
-               transition-transform duration-300 ease-in-out
-               lg:translate-x-0
-               ${open
+          fixed inset-y-0 left-0 z-50
+          flex w-[270px] flex-col
+          border-r border-[#493528]/70
+          bg-[#17120f]
+          shadow-2xl shadow-black/40
+          transition-transform duration-300 ease-in-out
+          lg:translate-x-0
+          ${open
                   ? "translate-x-0"
                   : "-translate-x-full"
                }
-            `}
+        `}
          >
+
             {/* =====================================
-                BRAND HEADER
-            ===================================== */}
+            BRAND HEADER
+        ===================================== */}
 
             <div className="relative flex h-[78px] shrink-0 items-center justify-between border-b border-[#493528]/70 px-5">
 
                <div className="flex items-center gap-3">
 
-                  <div className="flex h-11 w-11 items-center justify-center rounded-xl ">
-                     <img src="/public/fc-logo.png" alt="Factorial Cube Logo " />
+                  {/* FACTORIALCUBE LOGO */}
+                  <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-[#1a1001] p-1.5">
+                     <img
+                        src="/Factorialcube-logo.png"
+                        alt="FactorialCube Logo"
+                        className="h-full w-full object-contain"
+                     />
                   </div>
 
                   <div>
@@ -272,11 +283,12 @@ export default function AdminSidebar({
 
                </div>
 
+               {/* MOBILE CLOSE */}
                <button
                   type="button"
                   onClick={onClose}
                   aria-label="Close menu"
-                  className="rounded-lg p-2 text-[#b9a797] transition hover:bg-white/5 hover:text-white lg:hidden"
+                  className="rounded-lg p-2 text-[#b9a797] transition hover:bg-white/5 hover:text-[#e5bd88] lg:hidden"
                >
                   <X size={21} />
                </button>
@@ -284,8 +296,8 @@ export default function AdminSidebar({
             </div>
 
             {/* =====================================
-                NAVIGATION
-            ===================================== */}
+            NAVIGATION
+        ===================================== */}
 
             <nav className="custom-scrollbar flex-1 space-y-7 overflow-y-auto px-4 py-6">
 
@@ -308,30 +320,30 @@ export default function AdminSidebar({
                                  onClick={onClose}
                                  className={({ isActive }) =>
                                     `
-                                    group relative flex items-center gap-3
-                                    overflow-hidden rounded-xl px-3 py-2.5
-                                    text-sm transition-all duration-200
+                          group relative flex items-center gap-3
+                          overflow-hidden rounded-xl px-3 py-2.5
+                          text-sm transition-all duration-200
 
-                                    ${isActive
+                          ${isActive
                                        ? "border border-[#75563d]/60 bg-gradient-to-r from-[#38251b] to-[#291c15] text-[#f5ebdd] shadow-md shadow-black/10"
                                        : "border border-transparent text-[#a99582] hover:border-white/5 hover:bg-[#211914] hover:text-[#f5ebdd]"
                                     }
-                                    `
+                        `
                                  }
                               >
                                  {({ isActive }) => (
                                     <>
                                        {isActive && (
-                                          <span className="absolute bottom-2 left-0 top-2 w-[3px] rounded-r-full bg-[#d5a36c]" />
+                                          <span className="absolute bottom-2 left-0 top-2 w-[3px] rounded-r-full bg-[#d5a36c] shadow-[0_0_8px_#d5a36c]" />
                                        )}
 
                                        <span
                                           className={`
-                                             flex h-9 w-9 shrink-0 items-center justify-center
-                                             rounded-lg transition-transform duration-200
-                                             group-hover:scale-105
-                                             ${item.bg} ${item.color}
-                                          `}
+                              flex h-9 w-9 shrink-0 items-center justify-center
+                              rounded-lg transition-transform duration-200
+                              group-hover:scale-105
+                              ${item.bg} ${item.color}
+                            `}
                                        >
                                           <Icon
                                              size={18}
@@ -364,13 +376,12 @@ export default function AdminSidebar({
             </nav>
 
             {/* =====================================
-                ADMIN PROFILE + LOGOUT
-            ===================================== */}
+            ADMIN PROFILE + LOGOUT
+        ===================================== */}
 
             <div className="shrink-0 border-t border-[#493528]/70 p-4">
 
                {/* ADMIN PROFILE */}
-
                <div className="mb-4 flex items-center gap-3 rounded-xl border border-[#493528]/50 bg-[#211914] p-3">
 
                   <div className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#e5bd88] to-[#a96d3e] font-black text-[#17120f] shadow-md">
@@ -392,23 +403,32 @@ export default function AdminSidebar({
 
                </div>
 
-               {/* LOGOUT */}
+               {/* LOGOUT ERROR */}
+               {logoutError && (
+                  <p
+                     role="alert"
+                     className="mb-3 rounded-lg border border-rose-400/20 bg-rose-400/10 p-2 text-xs text-rose-300"
+                  >
+                     {logoutError}
+                  </p>
+               )}
 
+               {/* LOGOUT BUTTON */}
                <button
                   type="button"
                   onClick={handleLogout}
                   disabled={loggingOut}
                   className="
-                     group flex w-full items-center gap-3
-                     rounded-xl border border-transparent
-                     px-3 py-3 text-sm font-medium
-                     text-rose-300
-                     transition-all duration-200
-                     hover:border-rose-400/10
-                     hover:bg-rose-400/10
-                     hover:text-rose-200
-                     disabled:cursor-not-allowed disabled:opacity-60
-                  "
+              group flex w-full items-center gap-3
+              rounded-xl border border-transparent
+              px-3 py-3 text-sm font-medium
+              text-rose-300
+              transition-all duration-200
+              hover:border-rose-400/10
+              hover:bg-rose-400/10
+              hover:text-rose-200
+              disabled:cursor-not-allowed disabled:opacity-60
+            "
                >
                   {loggingOut ? (
                      <Loader2
@@ -432,6 +452,7 @@ export default function AdminSidebar({
                </p>
 
             </div>
+
          </aside>
       </>
    );
