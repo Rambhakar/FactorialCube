@@ -48,34 +48,35 @@ jobs:
               def replace(match):
                   body = match.group('body')
                   for name in names:
-                      body = re.sub(rf'(?m)^\\s*{re.escape(name)}\\s*,?\\s*$', '', body)
-                      body = re.sub(rf'(?<![\\w$]){re.escape(name)}\\s*,\\s*', '', body)
-                      body = re.sub(rf',\\s*{re.escape(name)}(?![\\w$])', '', body)
+                      body = re.sub(rf'(?m)^[ \\t]*{re.escape(name)}[ \\t]*,?[ \\t]*$', '', body)
+                      body = re.sub(rf'(?<![\\w$]){re.escape(name)}[ \\t]*,', '', body)
+                      body = re.sub(rf',?[ \\t]*{re.escape(name)}(?![\\w$])', '', body)
                   return match.group(0).replace(match.group('body'), body)
               return pattern.sub(replace, text)
 
           for filename, names in import_names.items():
               path = root / filename
-              text = path.read_text()
-              path.write_text(strip_imports(text, names))
+              path.write_text(strip_imports(path.read_text(), names))
 
-          edits = {
-              'src/components/auth/ProtectedRoute.tsx': [(r'^\\s*const requiresClient = .*?;\\n', '')],
-              'src/components/website/About.tsx': [(r'\\.map\\(\\(item, index\\) =>', '.map((item) =>')],
-              'src/components/website/HeroCube.tsx': [(r'const \\[state, setState\\] =', 'const [, setState] =')],
-              'src/pages/admin/Packages.tsx': [(r'^\\s*const archived = .*?;\\n', '')],
-              'src/pages/admin/Payments.tsx': [(r'^\\s*const refunded = .*?;\\n', '')],
-              'src/pages/admin/Support.tsx': [(r'^\\s*const categories = .*?;\\n', '')],
-              'src/pages/admin/Testimonials.tsx': [(r'^\\s*const featured = .*?;\\n', '')],
+          line_names = {
+              'src/components/auth/ProtectedRoute.tsx': ['requiresClient'],
+              'src/pages/admin/Packages.tsx': ['archived'],
+              'src/pages/admin/Payments.tsx': ['refunded'],
+              'src/pages/admin/Support.tsx': ['categories'],
+              'src/pages/admin/Testimonials.tsx': ['featured'],
           }
-          for filename, replacements in edits.items():
+          for filename, names in line_names.items():
               path = root / filename
               text = path.read_text()
-              for pattern, replacement in replacements:
-                  text, count = re.subn(pattern, replacement, text, flags=re.M)
-                  if count != 1:
-                      raise SystemExit(f'Expected one edit in {filename}, found {count}: {pattern}')
+              for name in names:
+                  text = re.sub(rf'(?m)^[ \\t]*const[ \\t]+{re.escape(name)}\\b[^\\n]*\\n', '', text)
               path.write_text(text)
+
+          path = root / 'src/components/website/About.tsx'
+          path.write_text(re.sub(r'\\(\\s*item\\s*,\\s*index\\s*\\)\\s*=>', '(item) =>', path.read_text()))
+
+          path = root / 'src/components/website/HeroCube.tsx'
+          path.write_text(re.sub(r'const \\[\\s*state\\s*,\\s*setState\\s*\\]\\s*=', 'const [, setState] =', path.read_text()))
           PY
       - name: Install dependencies
         working-directory: frontend
