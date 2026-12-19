@@ -1,3 +1,4 @@
+
 import express, {
    type ErrorRequestHandler,
    type Request,
@@ -13,6 +14,7 @@ import cookieParser from "cookie-parser";
 import { randomUUID } from "node:crypto";
 
 import { env } from "./config/env.js";
+import { corsOptions } from "./config/cors.js";
 
 // ==========================================
 // ROUTE IMPORTS
@@ -30,8 +32,6 @@ import clientPasswordRoutes from "./routes/clientPasswordRoutes.js";
 import clientInvoiceRoutes from "./routes/clientInvoiceRoutes.js";
 
 import invoiceRoutes from "./routes/invoiceRoutes.js";
-import paymentRoutes from "./routes/paymentRoutes.js";
-import subscriptionRoutes from "./routes/subscriptionRoutes.js";
 import supportRoutes from "./routes/supportRoutes.js";
 
 import packageRoutes from "./routes/packageRoutes.js";
@@ -51,7 +51,6 @@ import contactRoutes from "./routes/contactRoutes.js";
 const app = express();
 
 app.set("trust proxy", 1);
-
 app.disable("x-powered-by");
 
 // ==========================================
@@ -83,25 +82,7 @@ app.use((_req, res, next) => {
 // CORS
 // ==========================================
 
-app.use(
-   cors({
-      origin: env.CLIENT_URL,
-      credentials: true,
-      methods: [
-         "GET",
-         "POST",
-         "PUT",
-         "PATCH",
-         "DELETE",
-         "OPTIONS",
-      ],
-      allowedHeaders: [
-         "Content-Type",
-         "Authorization",
-         "X-Request-ID",
-      ],
-   })
-);
+app.use(cors(corsOptions));
 
 // ==========================================
 // LOGGER
@@ -111,32 +92,10 @@ app.use(
    pinoHttp({
       autoLogging: true,
       quietReqLogger: true,
+
       genReqId: (_req, res) =>
          res.getHeader("X-Request-ID")?.toString() ||
          randomUUID(),
-   })
-);
-
-// ==========================================
-// WEBHOOK RAW BODY
-// IMPORTANT: BEFORE express.json()
-// ==========================================
-
-// Razorpay signature verification requires the original raw body.
-
-app.use(
-   "/api/v1/webhooks/razorpay",
-   express.raw({
-      type: "application/json",
-      limit: "1mb",
-   })
-);
-
-app.use(
-   "/api/v1/webhooks/phonepe",
-   express.raw({
-      type: "application/json",
-      limit: "1mb",
    })
 );
 
@@ -164,6 +123,7 @@ const apiLimiter = rateLimit({
    limit: env.RATE_LIMIT_MAX_REQUESTS,
    standardHeaders: "draft-7",
    legacyHeaders: false,
+
    message: {
       success: false,
       message: "Too many requests. Please try again later.",
@@ -196,7 +156,6 @@ app.use("/api/v1/auth", authRoutes);
 
 // ==========================================
 // ADMIN CLIENT DELETE ROUTES
-// IMPORTANT: BEFORE GENERAL ADMIN ROUTES
 // ==========================================
 
 app.use(
@@ -218,7 +177,6 @@ app.use("/api/v1/admin/projects", projectRoutes);
 
 // ==========================================
 // CLIENT PASSWORD ROUTES
-// IMPORTANT: BEFORE GENERAL CLIENT ROUTES
 // ==========================================
 
 app.use(
@@ -248,29 +206,6 @@ app.use(
 app.use(
    "/api/v1/admin/invoices",
    invoiceRoutes
-);
-
-// ==========================================
-// PAYMENT ROUTES
-// ==========================================
-
-app.use("/api/v1/payments", paymentRoutes);
-
-// ==========================================
-// WEBHOOK ROUTES
-// ==========================================
-
-// Webhook routers will be registered here after
-// their controllers and provider authentication are implemented.
-// Keep them separate from client JWT authentication.
-
-// ==========================================
-// SUBSCRIPTION ROUTES
-// ==========================================
-
-app.use(
-   "/api/v1/subscriptions",
-   subscriptionRoutes
 );
 
 // ==========================================
@@ -386,11 +321,14 @@ const errorHandler: ErrorRequestHandler = (
 
    res.status(safeStatus).json({
       success: false,
+
       message:
          safeStatus === 500 && isProduction
             ? "Internal server error"
             : err.message || "Something went wrong",
+
       requestId: res.locals.requestId,
+
       ...(isProduction
          ? {}
          : { errorType: err.type || err.name }),
