@@ -68,7 +68,7 @@ jobs:
             lines = p.read_text().splitlines(keepends=True)
             out, skipping, found = [], False, False
             for line in lines:
-              if not skipping and ('const ' + name + ' = ') in line:
+              if not skipping and ('const ' + name + ' = ') in line or ('const ' + name + ':') in line:
                 skipping, found = True, True
               if skipping:
                 if line.rstrip().endswith(').length;') or (name == 'categories' and line.strip() == '];'):
