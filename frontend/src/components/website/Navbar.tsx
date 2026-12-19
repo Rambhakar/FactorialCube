@@ -32,7 +32,7 @@ export default function Navbar() {
           className="group flex shrink-0 items-center gap-2"
         >
           <img
-            src="/public/Factorialcube-logo.png"
+            src="/Factorialcube-logo.png"
             alt="FactorialCube Logo"
             className="h-14 w-14 shrink-0 object-contain transition duration-300 group-hover:scale-110"
           />
