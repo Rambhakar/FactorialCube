@@ -7,7 +7,6 @@ import {
    FolderKanban,
    IndianRupee,
    ReceiptText,
-   TrendingUp,
    ArrowUpRight,
    Clock3,
    CheckCircle2,

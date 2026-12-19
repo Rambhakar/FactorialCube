@@ -233,9 +233,6 @@ export default function Packages() {
       (item) => item.status === "inactive"
    ).length;
    const featured = packages.filter((item) => item.isFeatured).length;
-   const archived = packages.filter(
-      (item) => item.status === "archived"
-   ).length;
 
    const filteredPackages = useMemo(() => {
       const query = search.trim().toLowerCase();

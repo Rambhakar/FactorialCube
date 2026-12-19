@@ -212,10 +212,6 @@ export default function Testimonials() {
       (item) => item.status === "draft"
    ).length;
 
-   const featured = items.filter(
-      (item) => item.isFeatured
-   ).length;
-
    const averageRating = items.length
       ? (
          items.reduce((sum, item) => sum + item.rating, 0) /
@@ -629,8 +625,8 @@ export default function Testimonials() {
                      key={item.value}
                      onClick={() => setFilter(item.value)}
                      className={`rounded-xl px-4 py-2 text-sm transition ${filter === item.value
-                           ? "bg-[#c58b55] font-semibold text-[#211914]"
-                           : "border border-[#49372b] text-[#bba997] hover:bg-[#302219]"
+                        ? "bg-[#c58b55] font-semibold text-[#211914]"
+                        : "border border-[#49372b] text-[#bba997] hover:bg-[#302219]"
                         }`}
                   >
                      {item.label}
@@ -699,10 +695,10 @@ export default function Testimonials() {
                         <div className="flex flex-wrap gap-2">
                            <span
                               className={`rounded-full px-3 py-1 text-xs font-semibold ${item.status === "published"
-                                    ? "bg-emerald-500/10 text-emerald-400"
-                                    : item.status === "draft"
-                                       ? "bg-amber-500/10 text-amber-400"
-                                       : "bg-gray-500/10 text-gray-400"
+                                 ? "bg-emerald-500/10 text-emerald-400"
+                                 : item.status === "draft"
+                                    ? "bg-amber-500/10 text-amber-400"
+                                    : "bg-gray-500/10 text-gray-400"
                                  }`}
                            >
                               {statusLabel[item.status]}
@@ -1271,3 +1267,5 @@ export default function Testimonials() {
       </div>
    );
 }
+
+

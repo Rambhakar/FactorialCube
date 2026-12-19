@@ -8,9 +8,6 @@ import {
    CalendarDays,
    CreditCard,
    ArrowUpRight,
-   ShieldCheck,
-   Globe,
-   Headset,
    Clock3,
    X,
    AlertCircle,
@@ -675,8 +672,8 @@ export default function ClientSubscription() {
                            handleSelectSubscription(subscription._id)
                         }
                         className={`rounded-xl border px-4 py-3 text-left text-sm transition ${subscription._id === currentSubscription._id
-                              ? "border-[#c58b55] bg-[#c58b55]/10 text-[#e5bd88]"
-                              : "border-[#49372b] text-[#a99584] hover:bg-white/5"
+                           ? "border-[#c58b55] bg-[#c58b55]/10 text-[#e5bd88]"
+                           : "border-[#49372b] text-[#a99584] hover:bg-white/5"
                            }`}
                      >
                         <span className="block font-bold">
@@ -816,8 +813,8 @@ export default function ClientSubscription() {
                         </div>
                         <span
                            className={`text-sm font-semibold ${currentSubscription.autoRenew
-                                 ? "text-emerald-400"
-                                 : "text-red-400"
+                              ? "text-emerald-400"
+                              : "text-red-400"
                               }`}
                         >
                            {currentSubscription.autoRenew ? "Enabled" : "Disabled"}

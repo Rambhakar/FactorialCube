@@ -66,7 +66,7 @@ export default function Hero() {
                   and innovative solutions.
                </p>
 
-               {/* Small Developer Identity */}
+               {/* Developer Identity */}
                <div className="mt-6 flex items-center gap-2 text-xs font-medium tracking-wide text-[#bba998]">
                   <Code2 size={16} className="text-[#d5a36c]" />
                   Web Development • Modern Design • Digital Innovation
@@ -100,36 +100,6 @@ export default function Hero() {
                      />
                   </a>
                </div>
-
-               {/* Highlights */}
-               {/* <div className="mt-14 flex flex-wrap gap-10 border-t border-white/10 pt-8">
-                  <div>
-                     <h3 className="text-3xl font-bold text-[#e5bd88]">
-                        360°
-                     </h3>
-                     <p className="mt-1 text-xs text-[#a99582]">
-                        Digital Solutions
-                     </p>
-                  </div>
-
-                  <div>
-                     <h3 className="text-3xl font-bold text-[#e5bd88]">
-                        3D
-                     </h3>
-                     <p className="mt-1 text-xs text-[#a99582]">
-                        Creative Experiences
-                     </p>
-                  </div>
-
-                  <div>
-                     <h3 className="text-3xl font-bold text-[#e5bd88]">
-                        ∞
-                     </h3>
-                     <p className="mt-1 text-xs text-[#a99582]">
-                        Possibilities
-                     </p>
-                  </div>
-               </div> */}
             </motion.div>
 
             {/* RIGHT 3D VISUAL */}
@@ -159,6 +129,7 @@ export default function Hero() {
                      <p className="text-xs font-bold text-[#f5ebdd]">
                         Creative Development
                      </p>
+
                      <p className="mt-1 text-[10px] text-[#a99582]">
                         Ideas into reality
                      </p>

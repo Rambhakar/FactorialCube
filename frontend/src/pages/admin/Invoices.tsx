@@ -21,10 +21,6 @@ import {
    CheckCircle2,
    Clock3,
    Wallet,
-   IndianRupee,
-   CalendarDays,
-   UserRound,
-   Trash2,
    Send,
    Receipt,
    PlusCircle,
@@ -732,8 +728,8 @@ export default function Invoices() {
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0 }}
                   className={`flex items-center gap-3 rounded-xl border p-4 text-sm ${error
-                        ? "border-rose-400/20 bg-rose-400/10 text-rose-300"
-                        : "border-emerald-400/20 bg-emerald-400/10 text-emerald-300"
+                     ? "border-rose-400/20 bg-rose-400/10 text-rose-300"
+                     : "border-emerald-400/20 bg-emerald-400/10 text-emerald-300"
                      }`}
                >
                   {error ? (
@@ -1702,3 +1698,5 @@ export default function Invoices() {
       </div>
    );
 }
+
+

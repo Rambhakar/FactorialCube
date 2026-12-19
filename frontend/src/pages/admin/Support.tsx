@@ -12,17 +12,14 @@ import {
    X,
    Send,
    User,
-   Mail,
    Calendar,
    Tag,
    Filter,
-   ChevronRight,
    Headphones,
    Loader2,
    ArrowUpRight,
    CircleDot,
    UserCheck,
-   Hash,
    ExternalLink,
 } from "lucide-react";
 
@@ -152,15 +149,6 @@ const priorities: SupportPriority[] = [
    "medium",
    "high",
    "urgent",
-];
-
-const categories: SupportCategory[] = [
-   "general",
-   "technical",
-   "billing",
-   "project",
-   "website",
-   "other",
 ];
 
 function getUserName(user?: SupportUser | string | null) {
@@ -1013,8 +1001,8 @@ export default function Support() {
                                           >
                                              <div
                                                 className={`max-w-[90%] rounded-2xl border p-4 sm:max-w-[85%] ${isAdmin
-                                                      ? "border-amber-500/20 bg-amber-500/[0.07]"
-                                                      : "border-white/[0.07] bg-white/[0.035]"
+                                                   ? "border-amber-500/20 bg-amber-500/[0.07]"
+                                                   : "border-white/[0.07] bg-white/[0.035]"
                                                    }`}
                                              >
                                                 <div className="mb-3 flex flex-wrap items-center gap-2">
@@ -1259,3 +1247,5 @@ export default function Support() {
       </div>
    );
 }
+
+

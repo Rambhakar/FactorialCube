@@ -34,11 +34,13 @@ const values = [
 
 export default function About() {
    return (
-      <section id="about" className="relative overflow-hidden bg-[#1c1511] px-6 py-20 pb-10">
+      <section
+         id="about"
+         className="relative overflow-hidden bg-[#1c1511] px-6 py-20 pb-10"
+      >
          <div className="absolute -right-40 top-20 h-96 w-96 rounded-full bg-[#a9693c]/10 blur-[120px]" />
 
          <div className="relative mx-auto grid max-w-7xl items-center gap-12 lg:grid-cols-2">
-
             <motion.div
                initial={{ opacity: 0, x: -45 }}
                whileInView={{ opacity: 1, x: 0 }}
@@ -80,7 +82,7 @@ export default function About() {
                transition={{ duration: 0.8 }}
                className="grid gap-5"
             >
-               {values.map((item, index) => {
+               {values.map((item) => {
                   const Icon = item.icon;
 
                   return (
@@ -90,7 +92,9 @@ export default function About() {
                         transition={{ duration: 0.25 }}
                         className="flex gap-5 rounded-2xl border border-[#59402e]/70 bg-gradient-to-br from-[#302219] to-[#211914] p-6"
                      >
-                        <div className={`flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl ${item.bg} ${item.color}`}>
+                        <div
+                           className={`flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl ${item.bg} ${item.color}`}
+                        >
                            <Icon size={27} />
                         </div>
 
@@ -98,6 +102,7 @@ export default function About() {
                            <h3 className="text-xl font-bold text-[#f5ebdd]">
                               {item.title}
                            </h3>
+
                            <p className="mt-2 leading-7 text-[#b9a797]">
                               {item.text}
                            </p>
@@ -106,7 +111,6 @@ export default function About() {
                   );
                })}
             </motion.div>
-
          </div>
       </section>
    );

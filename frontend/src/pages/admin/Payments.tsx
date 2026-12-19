@@ -15,8 +15,6 @@ import {
    CalendarDays,
    UserRound,
    RefreshCw,
-   Smartphone,
-   ReceiptText,
    AlertCircle,
    ShieldCheck,
    Loader2,
@@ -206,10 +204,6 @@ export default function Payments() {
 
       const failed = payments.filter(
          (p) => p.status === "failed"
-      );
-
-      const refunded = payments.filter(
-         (p) => p.status === "refunded"
       );
 
       const collected = completed.reduce(

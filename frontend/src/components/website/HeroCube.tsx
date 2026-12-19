@@ -17,7 +17,6 @@ import * as THREE from "three";
 function FactorialLogo() {
    return (
       <group position={[0, 0, 1.19]}>
-         {/* Premium logo background plate */}
          <RoundedBox
             args={[0.94, 1.32, 0.055]}
             radius={0.13}
@@ -32,7 +31,6 @@ function FactorialLogo() {
             />
          </RoundedBox>
 
-         {/* Golden vertical stroke of ! */}
          <RoundedBox
             args={[0.17, 0.62, 0.075]}
             radius={0.075}
@@ -49,7 +47,6 @@ function FactorialLogo() {
             />
          </RoundedBox>
 
-         {/* Golden dot of ! */}
          <Sphere
             args={[0.105, 32, 32]}
             position={[0, -0.32, 0.085]}
@@ -64,7 +61,6 @@ function FactorialLogo() {
             />
          </Sphere>
 
-         {/* Tiny decorative corner details */}
          {[
             [-0.36, 0.52],
             [0.36, 0.52],
@@ -97,10 +93,8 @@ function Cube() {
    useFrame((state, delta) => {
       if (!cube.current) return;
 
-      // Smooth automatic rotation
       cube.current.rotation.y += delta * 0.22;
 
-      // Mouse-responsive tilt
       const targetX = -state.pointer.y * 0.18;
       const targetZ = -state.pointer.x * 0.08;
 
@@ -124,7 +118,6 @@ function Cube() {
          floatIntensity={0.45}
       >
          <group ref={cube}>
-            {/* Main metallic cube */}
             <RoundedBox
                args={[2.35, 2.35, 2.35]}
                radius={0.19}
@@ -140,10 +133,8 @@ function Cube() {
                />
             </RoundedBox>
 
-            {/* Premium front logo */}
             <FactorialLogo />
 
-            {/* Outer wireframe structure */}
             <mesh scale={1.075}>
                <boxGeometry args={[2.35, 2.35, 2.35]} />
                <meshBasicMaterial
@@ -154,7 +145,6 @@ function Cube() {
                />
             </mesh>
 
-            {/* Small glowing front accents */}
             <pointLight
                position={[0, 0, 1.9]}
                intensity={1.8}
@@ -174,7 +164,7 @@ function OrbitalRings() {
    const ringOne = useRef<THREE.Mesh>(null!);
    const ringTwo = useRef<THREE.Mesh>(null!);
 
-   useFrame((state, delta) => {
+   useFrame((_, delta) => {
       if (ringOne.current) {
          ringOne.current.rotation.x += delta * 0.12;
          ringOne.current.rotation.y += delta * 0.2;
@@ -188,7 +178,6 @@ function OrbitalRings() {
 
    return (
       <group>
-         {/* Main orbital ring */}
          <Torus
             ref={ringOne}
             args={[1.85, 0.012, 12, 120]}
@@ -203,7 +192,6 @@ function OrbitalRings() {
             />
          </Torus>
 
-         {/* Secondary orbital ring */}
          <Torus
             ref={ringTwo}
             args={[2.05, 0.007, 10, 120]}
@@ -218,7 +206,6 @@ function OrbitalRings() {
             />
          </Torus>
 
-         {/* Floating orbit particles */}
          <Sphere args={[0.07, 24, 24]} position={[1.65, 0.8, 0.5]}>
             <meshBasicMaterial color="#f2c78f" />
          </Sphere>
@@ -241,8 +228,6 @@ function OrbitalRings() {
 export default function HeroCube() {
    return (
       <div className="relative h-[380px] w-full sm:h-[460px] md:h-[560px]">
-
-         {/* Background glow */}
          <div className="pointer-events-none absolute inset-10 rounded-full bg-[#b87945]/10 blur-[85px]" />
 
          <Canvas
@@ -258,17 +243,14 @@ export default function HeroCube() {
             }}
          >
             <Suspense fallback={null}>
-               {/* Ambient lighting */}
                <ambientLight intensity={0.8} />
 
-               {/* Main golden light */}
                <directionalLight
                   position={[5, 6, 5]}
                   intensity={3}
                   color="#ffe0b5"
                />
 
-               {/* Warm side light */}
                <pointLight
                   position={[-4, 1, 3]}
                   intensity={20}
@@ -276,7 +258,6 @@ export default function HeroCube() {
                   distance={9}
                />
 
-               {/* Back rim light */}
                <pointLight
                   position={[2, 4, -4]}
                   intensity={16}
@@ -284,7 +265,6 @@ export default function HeroCube() {
                   distance={8}
                />
 
-               {/* Bottom ambient accent */}
                <pointLight
                   position={[0, -4, 2]}
                   intensity={8}

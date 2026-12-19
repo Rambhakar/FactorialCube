@@ -25,7 +25,6 @@ export default function ProtectedRoute({
    );
 
    const requiresAdmin = normalizedAllowedRoles.includes("admin");
-   const requiresClient = normalizedAllowedRoles.includes("client");
 
    // =========================================
    // AUTHENTICATION LOADING

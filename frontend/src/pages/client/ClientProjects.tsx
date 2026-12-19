@@ -10,7 +10,6 @@ import {
    AlertCircle,
    Eye,
    X,
-   Target,
    Layers,
    Globe,
    ArrowUpRight,
@@ -669,8 +668,8 @@ export default function ClientProjects() {
                      type="button"
                      onClick={() => setFilter(item.value)}
                      className={`rounded-xl px-3 py-2 text-xs font-semibold transition sm:px-4 sm:text-sm ${filter === item.value
-                           ? "bg-[#c58b55] text-[#211914]"
-                           : "border border-[#49372b] text-[#bba997] hover:bg-[#302219]"
+                        ? "bg-[#c58b55] text-[#211914]"
+                        : "border border-[#49372b] text-[#bba997] hover:bg-[#302219]"
                         }`}
                   >
                      {item.label}
